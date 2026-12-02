@@ -1,5 +1,5 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { hashPassword, randomId } from '../core/auth'
 import { executeWorkspaceCommand, generateSslCertificateArtifacts } from '../core/executor'
 import {
@@ -453,8 +453,17 @@ export const hostingModule: CloudModule = {
           const target = resolveSafeSubpath(scopeRoot, rel)
           const st = statSync(target)
           if (st.isFile()) {
-            const content = readFileSync(target, 'utf8')
-            return json({ kind: 'file', path: rel, content })
+            const mode = (st.mode & 0o777).toString(8).padStart(3, '0')
+            if (st.size > 1024 * 1024) {
+              return json({ kind: 'file', path: rel, size: st.size, mode, binary: false, editable: false })
+            }
+            const buf = readFileSync(target)
+            const sample = buf.subarray(0, Math.min(buf.length, 8000))
+            const isBinary = sample.includes(0)
+            if (isBinary) {
+              return json({ kind: 'file', path: rel, size: st.size, mode, binary: true, editable: false })
+            }
+            return json({ kind: 'file', path: rel, content: buf.toString('utf8'), size: st.size, mode, binary: false, editable: true })
           }
           const entries = readdirSync(target, { withFileTypes: true }).map((ent) => {
             const full = join(target, ent.name)
@@ -463,7 +472,8 @@ export const hostingModule: CloudModule = {
               name: ent.name,
               kind: ent.isDirectory() ? 'dir' : 'file',
               size: s.size,
-              updatedAt: s.mtime.toISOString()
+              updatedAt: s.mtime.toISOString(),
+              mode: (s.mode & 0o777).toString(8).padStart(3, '0')
             }
           })
           return json({ kind: 'dir', path: rel, entries })
@@ -507,6 +517,104 @@ export const hostingModule: CloudModule = {
           return json({ ok: true, from: body.from, to: body.to })
         } catch (e: any) {
           return json({ message: e?.message || 'Rename failed' }, 400)
+        }
+      }
+
+      if (ctx.pathname === '/api/hosting/files/upload' && ctx.request.method === 'POST') {
+        const rel = ctx.url.searchParams.get('path') || ''
+        if (!rel.trim()) return json({ message: 'Path required' }, 400)
+        try {
+          const target = resolveSafeSubpath(scopeRoot, rel)
+          mkdirSync(dirname(target), { recursive: true })
+          const buf = Buffer.from(await ctx.request.arrayBuffer())
+          writeFileSync(target, buf)
+          ctx.audit('files.upload', rel)
+          await ctx.save()
+          return json({ ok: true, path: rel })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Upload failed' }, 400)
+        }
+      }
+
+      if (ctx.pathname === '/api/hosting/files/copy' && ctx.request.method === 'POST') {
+        const body = await readBody<{ from?: string; to?: string }>(ctx.request)
+        if (!body.from?.trim() || !body.to?.trim()) return json({ message: 'from and to paths required' }, 400)
+        try {
+          const srcPath = resolveSafeSubpath(scopeRoot, body.from)
+          const dstPath = resolveSafeSubpath(scopeRoot, body.to)
+          mkdirSync(dirname(dstPath), { recursive: true })
+          copyFileSync(srcPath, dstPath)
+          ctx.audit('files.copy', `${body.from} -> ${body.to}`)
+          await ctx.save()
+          return json({ ok: true, from: body.from, to: body.to })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Copy failed' }, 400)
+        }
+      }
+
+      if (ctx.pathname === '/api/hosting/files/chmod' && ctx.request.method === 'POST') {
+        const body = await readBody<{ path?: string; mode?: string }>(ctx.request)
+        if (!body.path?.trim()) return json({ message: 'Path required' }, 400)
+        try {
+          const target = resolveSafeSubpath(scopeRoot, body.path)
+          const mode = parseInt(body.mode || '644', 8)
+          chmodSync(target, mode)
+          ctx.audit('files.chmod', body.path)
+          await ctx.save()
+          return json({ ok: true, path: body.path, mode: mode.toString(8) })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Chmod failed' }, 400)
+        }
+      }
+
+      if (ctx.pathname === '/api/hosting/files/search' && ctx.request.method === 'POST') {
+        const body = await readBody<{ path?: string; query?: string }>(ctx.request)
+        const rel = body.path || ''
+        const q = (body.query || '').toLowerCase().trim()
+        if (!q) return json({ results: [] })
+        const results: any[] = []
+        const walk = (dir: string, prefix: string, depth: number) => {
+          if (depth > 6 || results.length > 200) return
+          let items: any[] = []
+          try { items = readdirSync(dir, { withFileTypes: true }) } catch { return }
+          for (const ent of items) {
+            const full = join(dir, ent.name)
+            const itemRel = prefix ? prefix + '/' + ent.name : ent.name
+            if (ent.name.toLowerCase().includes(q)) {
+              try {
+                const s = statSync(full)
+                results.push({
+                  name: ent.name,
+                  path: itemRel,
+                  kind: ent.isDirectory() ? 'dir' : 'file',
+                  size: s.size,
+                  updatedAt: s.mtime.toISOString(),
+                  mode: (s.mode & 0o777).toString(8).padStart(3, '0')
+                })
+              } catch {}
+            }
+            if (ent.isDirectory()) walk(full, itemRel, depth + 1)
+          }
+        }
+        try {
+          const target = resolveSafeSubpath(scopeRoot, rel)
+          walk(target, rel.replace(/^\/+/, ''), 0)
+          return json({ results })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Search failed' }, 400)
+        }
+      }
+
+      if (ctx.pathname === '/api/hosting/files/zip' && ctx.request.method === 'POST') {
+        const body = await readBody<{ path?: string; name?: string }>(ctx.request)
+        try {
+          const target = resolveSafeSubpath(scopeRoot, body.path || '')
+          const archiveName = (body.name || 'archive.zip').replace(/[^a-zA-Z0-9._-]/g, '')
+          const dest = resolveSafeSubpath(scopeRoot, (body.path ? body.path + '/' : '') + archiveName)
+          await ctx.save()
+          return json({ ok: true, path: dest })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Zip not implemented' }, 400)
         }
       }
 

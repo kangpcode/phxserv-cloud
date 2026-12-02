@@ -1,0 +1,36 @@
+          <div class="card">
+            <div class="card-header">
+              <h3>File Manager</h3>
+              <span class="muted" id="fm-crumb">/</span>
+            </div>
+            <div class="row" style="margin-bottom:10px; gap:6px; flex-wrap:wrap;">
+              <button class="sm" onclick="fmUp()">Up</button>
+              <button class="sm" onclick="fmReload()">Reload</button>
+              <button class="sm" onclick="fmToggleHidden()">Hidden</button>
+              <input id="fm-search" placeholder="Search files" style="flex:1; min-width:140px;" oninput="fmSearch()" />
+              <input id="fm-path" placeholder="Relative path (empty = root)" style="flex:2; min-width:180px;" />
+              <button class="sm primary" onclick="loadFiles()">Open</button>
+            </div>
+            <div class="row" style="margin-bottom:10px; gap:6px; flex-wrap:wrap;">
+              <input id="fm-new-name" placeholder="folder or filename.txt" style="flex:1;" />
+              <button class="sm" onclick="fmMkdir()">+ Folder</button>
+              <button class="sm success" onclick="fmNewFile()">+ File</button>
+              <label class="sm" style="cursor:pointer; padding:6px 10px; border:1px solid var(--line); border-radius:6px;">Upload <input type="file" id="fm-upload" multiple hidden onchange="fmUpload(this)" /></label>
+              <button class="sm" onclick="fmZip()">Zip</button>
+            </div>
+            <div id="fm-breadcrumbs" class="row" style="margin-bottom:8px; gap:4px; flex-wrap:wrap;"></div>
+            <div class="table-wrap" style="max-height:320px;overflow:auto;">
+              <table><thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Modified</th><th>Actions</th></tr></thead><tbody id="fm-tbody"></tbody></table>
+            </div>
+            <div id="fm-editor-box" class="hidden" style="margin-top:12px;">
+              <div class="row between" style="margin-bottom:6px;">
+                <strong id="fm-editing-path"></strong>
+                <div class="row">
+                  <button class="sm primary" onclick="fmSaveFile()">Save File</button>
+                  <button class="sm secondary" onclick="document.getElementById('fm-editor-box').classList.add('hidden')">Close</button>
+                </div>
+              </div>
+              <textarea id="fm-editor" rows="12" class="mono"></textarea>
+            </div>
+          </div>
+

@@ -299,21 +299,27 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         <div class="grid grid-2">
           <div class="card">
             <div class="card-header">
-              <h3>Scoped File Manager</h3>
+              <h3>File Manager</h3>
               <span class="muted" id="fm-crumb">/</span>
             </div>
-            <div class="row" style="margin-bottom:10px;">
-              <input id="fm-path" placeholder="Relative path (empty = root)" style="flex:1;" />
-              <button class="sm primary" onclick="loadFiles()">Open</button>
+            <div class="row" style="margin-bottom:10px; gap:6px; flex-wrap:wrap;">
               <button class="sm" onclick="fmUp()">Up</button>
+              <button class="sm" onclick="fmReload()">Reload</button>
+              <button class="sm" onclick="fmToggleHidden()">Hidden</button>
+              <input id="fm-search" placeholder="Search files" style="flex:1; min-width:140px;" oninput="fmSearch()" />
+              <input id="fm-path" placeholder="Relative path (empty = root)" style="flex:2; min-width:180px;" />
+              <button class="sm primary" onclick="loadFiles()">Open</button>
             </div>
-            <div class="row" style="margin-bottom:10px;">
+            <div class="row" style="margin-bottom:10px; gap:6px; flex-wrap:wrap;">
               <input id="fm-new-name" placeholder="folder or filename.txt" style="flex:1;" />
               <button class="sm" onclick="fmMkdir()">+ Folder</button>
               <button class="sm success" onclick="fmNewFile()">+ File</button>
+              <label class="sm" style="cursor:pointer; padding:6px 10px; border:1px solid var(--line); border-radius:6px;">Upload <input type="file" id="fm-upload" multiple hidden onchange="fmUpload(this)" /></label>
+              <button class="sm" onclick="fmZip()">Zip</button>
             </div>
-            <div class="table-wrap" style="max-height:290px;overflow:auto;">
-              <table><thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Actions</th></tr></thead><tbody id="fm-tbody"></tbody></table>
+            <div id="fm-breadcrumbs" class="row" style="margin-bottom:8px; gap:4px; flex-wrap:wrap;"></div>
+            <div class="table-wrap" style="max-height:320px;overflow:auto;">
+              <table><thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Modified</th><th>Mode</th><th>Actions</th></tr></thead><tbody id="fm-tbody"></tbody></table>
             </div>
             <div id="fm-editor-box" class="hidden" style="margin-top:12px;">
               <div class="row between" style="margin-bottom:6px;">
@@ -323,7 +329,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
                   <button class="sm secondary" onclick="document.getElementById('fm-editor-box').classList.add('hidden')">Close</button>
                 </div>
               </div>
-              <textarea id="fm-editor" rows="9" class="mono"></textarea>
+              <textarea id="fm-editor" rows="12" class="mono"></textarea>
             </div>
           </div>
 
@@ -839,6 +845,141 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       ).join('');
     }
 
+    let TELEMETRY_HISTORY = { cpu: [], mem: [], max: 36 };
+    let TELEMETRY_DISPLAY = { cpu: [], mem: [] };
+    let TELEMETRY_RAF = 0;
+    let TELEMETRY_TARGET = null;
+
+    function pushTelemetryHistory(tel) {
+      TELEMETRY_TARGET = tel;
+      var cores = Math.max(1, tel.cpu.cores || 1);
+      var cpuPct = Math.max(0, Math.min(100, Math.round(((tel.cpu.load1m || 0) / cores) * 100)));
+      var memPct = Math.max(0, Math.min(100, tel.memory.usedPct || 0));
+      TELEMETRY_HISTORY.cpu.push(cpuPct);
+      TELEMETRY_HISTORY.mem.push(memPct);
+      while (TELEMETRY_HISTORY.cpu.length > TELEMETRY_HISTORY.max) {
+        TELEMETRY_HISTORY.cpu.shift();
+        TELEMETRY_HISTORY.mem.shift();
+      }
+      while (TELEMETRY_DISPLAY.cpu.length < TELEMETRY_HISTORY.cpu.length) {
+        TELEMETRY_DISPLAY.cpu.unshift(TELEMETRY_HISTORY.cpu[0]);
+        TELEMETRY_DISPLAY.mem.unshift(TELEMETRY_HISTORY.mem[0]);
+      }
+      while (TELEMETRY_DISPLAY.cpu.length > TELEMETRY_HISTORY.cpu.length) {
+        TELEMETRY_DISPLAY.cpu.shift();
+        TELEMETRY_DISPLAY.mem.shift();
+      }
+      animateTelemetryChart();
+    }
+    function animateTelemetryChart() {
+      cancelAnimationFrame(TELEMETRY_RAF);
+      var started = performance.now();
+      var fromCpu = TELEMETRY_DISPLAY.cpu.slice();
+      var fromMem = TELEMETRY_DISPLAY.mem.slice();
+      var toCpu = TELEMETRY_HISTORY.cpu.slice();
+      var toMem = TELEMETRY_HISTORY.mem.slice();
+      var frame = function (now) {
+        var t = Math.min(1, (now - started) / 520);
+        var eased = 1 - Math.pow(1 - t, 3);
+        TELEMETRY_DISPLAY.cpu = toCpu.map(function (v, i) { return (fromCpu[i] || 0) + (v - (fromCpu[i] || 0)) * eased; });
+        TELEMETRY_DISPLAY.mem = toMem.map(function (v, i) { return (fromMem[i] || 0) + (v - (fromMem[i] || 0)) * eased; });
+        drawTelemetryChart();
+        if (t < 1) TELEMETRY_RAF = requestAnimationFrame(frame);
+      };
+      TELEMETRY_RAF = requestAnimationFrame(frame);
+    }
+    function drawTelemetryChart() {
+      var board = document.getElementById('perf-chart');
+      if (!board) return;
+      var w = 660;
+      var h = 160;
+      var padX = 8;
+      var padY = 12;
+      var n = Math.max(2, TELEMETRY_DISPLAY.cpu.length);
+      var xAt = function (i) { return padX + (i * (w - padX * 2)) / (n - 1); };
+      var yAt = function (v) { return h - padY - (v / 100) * (h - padY * 2); };
+      var toPts = function (values) {
+        return values.map(function (v, i) { return xAt(i).toFixed(1) + ',' + yAt(v).toFixed(1); }).join(' ');
+      };
+      var cpuPts = toPts(TELEMETRY_DISPLAY.cpu);
+      var memPts = toPts(TELEMETRY_DISPLAY.mem);
+      var memArea = 'M' + xAt(0).toFixed(1) + ',' + yAt(TELEMETRY_DISPLAY.mem[0] || 0).toFixed(1);
+      for (var i = 1; i < TELEMETRY_DISPLAY.mem.length; i++) {
+        memArea += ' L' + xAt(i).toFixed(1) + ',' + yAt(TELEMETRY_DISPLAY.mem[i]).toFixed(1);
+      }
+      var lastIdx = TELEMETRY_DISPLAY.cpu.length - 1;
+      var lastCpu = lastIdx >= 0 ? [xAt(lastIdx).toFixed(1), yAt(TELEMETRY_DISPLAY.cpu[lastIdx]).toFixed(1)] : null;
+      var lastMem = lastIdx >= 0 ? [xAt(lastIdx).toFixed(1), yAt(TELEMETRY_DISPLAY.mem[lastIdx]).toFixed(1)] : null;
+      memArea += ' L' + xAt(lastIdx).toFixed(1) + ',' + (h - padY) + ' L' + xAt(0).toFixed(1) + ',' + (h - padY) + ' Z';
+      var grid = [25, 50, 75].map(function (p) {
+        return '<line class="chart-grid-line" x1="0" y1="' + yAt(p) + '" x2="' + w + '" y2="' + yAt(p) + '"></line>';
+      }).join('');
+      board.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' +
+        '<defs><linearGradient id="chartMemFill" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop offset="0%" stop-color="#a78bfa" stop-opacity="0.34"></stop>' +
+        '<stop offset="100%" stop-color="#a78bfa" stop-opacity="0"></stop></linearGradient></defs>' +
+        grid +
+        '<path d="' + memArea + '" fill="url(#chartMemFill)"></path>' +
+        '<polyline points="' + memPts + '" class="chart-line mem"></polyline>' +
+        '<polyline points="' + cpuPts + '" class="chart-line cpu"></polyline>' +
+        (lastCpu ? '<circle cx="' + lastCpu[0] + '" cy="' + lastCpu[1] + '" r="4.5" class="chart-dot cpu"></circle>' : '') +
+        (lastMem ? '<circle cx="' + lastMem[0] + '" cy="' + lastMem[1] + '" r="3.5" class="chart-dot mem"></circle>' : '') +
+        '</svg>';
+    }
+    function renderTelemetryCards(tel) {
+      var cards = [
+        { title: 'CPU Load', val: tel.cpu.load1m.toFixed(2), unit: 'load', pct: Math.min(100, Math.round((tel.cpu.load1m / Math.max(1, tel.cpu.cores)) * 100)), sub: tel.cpu.cores + ' vCPU · ' + tel.platform },
+        { title: 'Memory Usage', val: tel.memory.usedPct, unit: '%', pct: tel.memory.usedPct, sub: tel.memory.usedMb + ' / ' + tel.memory.totalMb + ' MB' },
+        { title: 'Disk Storage', val: tel.disk.usedPct, unit: '%', pct: tel.disk.usedPct, sub: tel.disk.usedGb + ' / ' + tel.disk.totalGb + ' GB' },
+        {
+          title: IS_BUSINESS ? 'Clients / Websites' : 'Websites / Runtimes',
+          val: IS_BUSINESS ? (tel.counts.tenants + ' / ' + tel.counts.sites) : (tel.counts.sites + ' / ' + tel.counts.servicesRunning),
+          unit: '',
+          pct: tel.counts.servicesTotal > 0 ? Math.round((tel.counts.servicesRunning / tel.counts.servicesTotal) * 100) : 0,
+          sub: 'Running services: ' + tel.counts.servicesRunning + '/' + tel.counts.servicesTotal
+        }
+      ];
+      document.getElementById('telemetry-cards').innerHTML = cards.map(function (c) {
+        return '<div class="card stat-card"><div class="muted">' + esc(c.title) + '</div>' +
+          '<div class="metric-val">' + esc(c.val) + (c.unit ? '<span class="unit">' + esc(c.unit) + '</span>' : '') + '</div>' +
+          '<div class="bar"><span style="width:' + c.pct + '%"></span></div>' +
+          '<div class="muted" style="margin-top:6px;">' + esc(c.sub) + '</div></div>';
+      }).join('');
+    }
+    function updateGauges(tel) {
+      var circumference = 301.6;
+      var memPct = tel.memory.usedPct || 0;
+      var diskPct = tel.disk.usedPct || 0;
+      var memRing = document.getElementById('gauge-mem-ring');
+      var diskRing = document.getElementById('gauge-disk-ring');
+      if (memRing) memRing.style.strokeDashoffset = String(circumference * (1 - memPct / 100));
+      if (diskRing) diskRing.style.strokeDashoffset = String(circumference * (1 - diskPct / 100));
+      if (memRing) memRing.style.stroke = memPct > 85 ? '#ef4444' : (memPct > 70 ? '#f59e0b' : '#38bdf8');
+      if (diskRing) diskRing.style.stroke = diskPct > 85 ? '#ef4444' : (diskPct > 70 ? '#f59e0b' : '#a78bfa');
+      var memVal = document.getElementById('gauge-mem-val');
+      var diskVal = document.getElementById('gauge-disk-val');
+      if (memVal) memVal.textContent = memPct + '%';
+      if (diskVal) diskVal.textContent = diskPct + '%';
+      var memSub = document.getElementById('gauge-mem-sub');
+      var diskSub = document.getElementById('gauge-disk-sub');
+      if (memSub) memSub.textContent = tel.memory.usedMb + ' / ' + tel.memory.totalMb + ' MB';
+      if (diskSub) diskSub.textContent = tel.disk.usedGb + ' / ' + tel.disk.totalGb + ' GB';
+      var foot = document.getElementById('gauge-foot');
+      if (foot) foot.textContent = 'Load 1m: ' + tel.cpu.load1m.toFixed(2) + ' · 5m: ' + tel.cpu.load5m.toFixed(2) + ' · 15m: ' + tel.cpu.load15m.toFixed(2) + ' · Uptime ' + Math.round(tel.uptimeSec / 3600) + 'h';
+      var node = document.getElementById('gauge-node');
+      if (node) node.textContent = tel.hostname;
+    }
+    async function refreshLiveTelemetry() {
+      try {
+        var tel = await api('/api/telemetry');
+        pushTelemetryHistory(tel);
+        renderTelemetryCards(tel);
+        updateGauges(tel);
+        var updated = document.getElementById('chart-updated');
+        if (updated) updated.textContent = 'live · ' + new Date().toLocaleTimeString();
+      } catch (err) { /* keep last sample */ }
+    }
+
     function renderAll(tel) {
       if (!STATE) return;
       const s = STATE;
@@ -880,12 +1021,9 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       }
 
       if (tel) {
-        document.getElementById('telemetry-cards').innerHTML = [
-          { title: 'CPU Cores / Load', val: tel.cpu.cores + ' vCPU · ' + tel.cpu.load1m.toFixed(2), pct: Math.min(100, Math.round(tel.cpu.load1m * 25)), sub: tel.platform },
-          { title: 'Memory Usage', val: tel.memory.usedPct + '%', pct: tel.memory.usedPct, sub: tel.memory.usedMb + ' / ' + tel.memory.totalMb + ' MB' },
-          { title: 'Disk Storage', val: tel.disk.usedPct + '%', pct: tel.disk.usedPct, sub: tel.disk.usedGb + ' / ' + tel.disk.totalGb + ' GB' },
-          { title: IS_BUSINESS ? 'Clients / Websites' : 'Websites / Runtimes', val: IS_BUSINESS ? (tel.counts.tenants + ' / ' + tel.counts.sites) : (tel.counts.sites + ' / ' + tel.counts.servicesRunning), pct: 100, sub: 'Running Svcs: ' + tel.counts.servicesRunning + '/' + tel.counts.servicesTotal }
-        ].map((c) => '<div class="card"><div class="muted">' + esc(c.title) + '</div><div class="metric-val">' + esc(c.val) + '</div><div class="bar"><span style="width:' + c.pct + '%"></span></div><div class="muted" style="margin-top:6px;">' + esc(c.sub) + '</div></div>').join('');
+        renderTelemetryCards(tel);
+        updateGauges(tel);
+        pushTelemetryHistory(tel);
       }
 
       document.getElementById('overview-license-box').innerHTML =
@@ -1145,76 +1283,439 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       loadContainers();
     });
     async function cntAct(id, action) { await api('/api/docker/containers/' + encodeURIComponent(id) + '/' + action, { method: 'POST' }); loadContainers(); }
+    let TERM_CWD = '';
+    let TERM_HISTORY = [];
+    let TERM_HISTORY_INDEX = -1;
+
+    function termPromptPath() { return TERM_CWD ? '/' + TERM_CWD : '~'; }
+    function termSetCwd() {
+      var el = document.getElementById('term-cwd');
+      if (el) el.textContent = termPromptPath();
+      var mode = document.getElementById('term-mode-pill');
+      if (mode && STATE) mode.textContent = STATE.panelSettings.execMode;
+    }
+    function termAnsi(raw) {
+      var text = esc(raw == null ? '' : raw);
+      var marker = String.fromCharCode(27) + '[';
+      var out = '';
+      var idx = 0;
+      var open = false;
+      while (idx < text.length) {
+        var start = text.indexOf(marker, idx);
+        if (start === -1) { out += text.slice(idx); break; }
+        out += text.slice(idx, start);
+        var end = text.indexOf('m', start + marker.length);
+        if (end === -1) { out += text.slice(start); break; }
+        var codes = text.slice(start + marker.length, end).split(';').filter(Boolean);
+        if (!codes.length || codes.indexOf('0') !== -1) {
+          if (open) { out += '</span>'; open = false; }
+        } else {
+          if (open) { out += '</span>'; open = false; }
+          out += '<span class="' + codes.map(function (c) { return 'ansi-' + c; }).join(' ') + '">';
+          open = true;
+        }
+        idx = end + 1;
+      }
+      if (open) out += '</span>';
+      return out;
+    }
+    function termAppend(html) {
+      var out = document.getElementById('term-out');
+      if (!out) return;
+      out.insertAdjacentHTML('beforeend', html);
+      out.scrollTop = out.scrollHeight;
+    }
+    function termLine(cmd) {
+      var host = (STATE && STATE.panelSettings) ? STATE.panelSettings.hostname : 'node';
+      termAppend('<div class="term-cmdline"><span class="term-user">root@' + esc(host) + '</span>:<span class="term-dir">' + esc(termPromptPath()) + '</span>$ ' + esc(cmd) + '</div>');
+    }
+    function termClear() {
+      var out = document.getElementById('term-out');
+      if (out) out.innerHTML = '<span class="term-status">Console cleared.</span>';
+    }
     function quickTerm(cmd) {
-      document.getElementById('term-cmd').value = cmd;
+      var input = document.getElementById('term-cmd');
+      input.value = cmd;
       document.getElementById('form-terminal').dispatchEvent(new Event('submit'));
     }
-    document.getElementById('form-terminal').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const cmd = document.getElementById('term-cmd').value;
-      const res = await api('/api/system/terminal', { method: 'POST', body: JSON.stringify({ command: cmd }) });
-      document.getElementById('term-out').textContent = '$ ' + cmd + ' [' + res.mode + ', exit ' + res.exitCode + ', ' + res.durationMs + 'ms]\\n' + (res.stdout || '') + (res.stderr ? ('\\nSTDERR:\\n' + res.stderr) : '');
-    });
-
-    document.getElementById('form-add-db').addEventListener('submit', async (e) => {
-      e.preventDefault();
+    async function termRunCommand(raw) {
+      var cmd = String(raw || '').trim();
+      if (!cmd) return;
+      termLine(cmd);
+      TERM_HISTORY.push(cmd);
+      if (TERM_HISTORY.length > 120) TERM_HISTORY.shift();
+      TERM_HISTORY_INDEX = TERM_HISTORY.length;
+      if (cmd === 'clear') { termClear(); return; }
+      var cdMatch = cmd.match(/^cd([ ]+(.*))?$/);
+      if (cdMatch) {
+        var arg = (cdMatch[2] || '~').trim().replace(/^["']|["']$/g, '');
+        var target = arg;
+        if (arg === '~' || arg === '/') target = '';
+        else if (arg.charAt(0) === '/') target = arg.slice(1);
+        else target = TERM_CWD ? (TERM_CWD + '/' + arg) : arg;
+        var parts = [];
+        target.split('/').forEach(function (p) {
+          if (!p || p === '.') return;
+          if (p === '..') parts.pop();
+          else parts.push(p);
+        });
+        try {
+          var b = await api('/api/system/terminal/browse?path=' + encodeURIComponent(parts.join('/')));
+          if (b.kind !== 'dir') throw new Error('Not a directory: ' + arg);
+          TERM_CWD = b.path;
+          termSetCwd();
+        } catch (err) {
+          termAppend('<pre class="term-result" style="color:#f87171;">cd: ' + esc(err.message) + '</pre>');
+        }
+        return;
+      }
       try {
-        const res = await api('/api/hosting/databases', { method: 'POST', body: JSON.stringify({ engine: document.getElementById('db-engine').value, name: document.getElementById('db-name').value, username: document.getElementById('db-user').value, tenantId: document.getElementById('db-tenant')?.value }) });
-        toast('DB created (' + res.name + '), pw: ' + res.generatedPassword, 'ok');
-        await loadAll();
-      } catch (err) { toast(err.message, 'danger'); }
-    });
-    function viewDbConn(id) {
-      const d = STATE.databases.find((x) => x.id === id);
-      if (!d) return;
-      openModal('Database Connection — ' + d.name,
-        '<pre>' + esc('Engine: ' + d.engine + '\\nHost: ' + d.host + '\\nPort: ' + d.port + '\\nDatabase: ' + d.name + '\\nUsername: ' + d.username) + '</pre>'
-      );
+        var res = await api('/api/system/terminal', { method: 'POST', body: JSON.stringify({ command: cmd, cwd: TERM_CWD }) });
+        var separator = String.fromCharCode(10);
+        var output = (res.stdout || '') + (res.stderr ? (res.stdout ? separator : '') + res.stderr : '');
+        termAppend('<pre class="term-result">' + (output ? termAnsi(output) : '<span class="term-status">(no output)</span>') + '</pre>');
+        termAppend('<div class="term-status">exit ' + esc(res.exitCode) + ' · ' + esc(res.durationMs) + 'ms · ' + esc(res.mode) + '</div>');
+      } catch (err) {
+        termAppend('<pre class="term-result" style="color:#f87171;">' + esc(err.message) + '</pre>');
+      }
     }
-    async function deleteDb(id) { await api('/api/hosting/databases/' + encodeURIComponent(id), { method: 'DELETE' }); await loadAll(); }
-    document.getElementById('form-add-ftp').addEventListener('submit', async (e) => {
+    document.getElementById('form-terminal').addEventListener('submit', async function (e) {
       e.preventDefault();
-      try {
-        await api('/api/hosting/ftp', { method: 'POST', body: JSON.stringify({ username: document.getElementById('ftp-user').value, password: document.getElementById('ftp-pass').value, quotaMb: Number(document.getElementById('ftp-quota').value), tenantId: document.getElementById('ftp-tenant')?.value }) });
-        await loadAll();
-      } catch (err) { toast(err.message, 'danger'); }
+      var input = document.getElementById('term-cmd');
+      var value = input.value;
+      input.value = '';
+      await termRunCommand(value);
     });
-    async function deleteFtp(id) { await api('/api/hosting/ftp/' + encodeURIComponent(id), { method: 'DELETE' }); await loadAll(); }
-
-    async function loadFiles(relPath) {
-      if (typeof relPath === 'string') { CURRENT_DIR = relPath; document.getElementById('fm-path').value = relPath; }
-      else { CURRENT_DIR = document.getElementById('fm-path').value.trim(); }
-      document.getElementById('fm-crumb').textContent = '/' + CURRENT_DIR;
+    document.getElementById('term-cmd').addEventListener('keydown', async function (e) {
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (TERM_HISTORY_INDEX > 0) TERM_HISTORY_INDEX--;
+        e.target.value = TERM_HISTORY[TERM_HISTORY_INDEX] || '';
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (TERM_HISTORY_INDEX < TERM_HISTORY.length - 1) TERM_HISTORY_INDEX++;
+        else TERM_HISTORY_INDEX = TERM_HISTORY.length;
+        e.target.value = TERM_HISTORY[TERM_HISTORY_INDEX] || '';
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        termClear();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        await termComplete();
+      }
+    });
+    async function termComplete() {
+      var input = document.getElementById('term-cmd');
+      var value = input.value;
+      if (!value.trim()) return;
+      var chunks = value.split(/[ ]+/);
+      var last = chunks[chunks.length - 1];
+      var slash = last.lastIndexOf('/');
+      var dirPart = slash >= 0 ? last.slice(0, slash) : '';
+      var prefix = (slash >= 0 ? last.slice(slash + 1) : last).toLowerCase();
+      var base = dirPart;
+      if (base.charAt(0) === '/') base = base.slice(1);
+      else base = TERM_CWD ? (TERM_CWD + '/' + base) : base;
       try {
-        const res = await api('/api/hosting/files?path=' + encodeURIComponent(CURRENT_DIR));
+        var r = await api('/api/system/terminal/browse?path=' + encodeURIComponent(base));
+        var match = (r.entries || []).find(function (ent) { return ent.name.toLowerCase().indexOf(prefix) === 0; });
+        if (!match) return;
+        chunks[chunks.length - 1] = (slash >= 0 ? last.slice(0, slash + 1) : '') + match.name + (match.kind === 'dir' ? '/' : '');
+        input.value = chunks.join(' ');
+      } catch (err) { /* best effort */ }
+    }
+    termSetCwd();
+
+    let FM_SEARCH_TIMER = 0;
+    let FM_DIRTY = false;
+
+    function fmJoin(base, name) {
+      return base ? (base.replace(/[/]+$/, '') + '/' + name) : name;
+    }
+    function fmSize(bytes) {
+      if (bytes === null || bytes === undefined || isNaN(bytes)) return '-';
+      var n = Number(bytes);
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+      return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+    }
+    function fmDate(iso) {
+      return iso ? String(iso).slice(0, 16).replace('T', ' ') : '-';
+    }
+    function fmIcon(ent) {
+      if (ent.kind === 'dir') return 'DIR';
+      var n = String(ent.name || '').toLowerCase();
+      if (/[.](png|jpe?g|gif|webp|svg|ico)$/.test(n)) return 'IMG';
+      if (/[.](zip|tar|gz|tgz|rar|7z)$/.test(n)) return 'ZIP';
+      if (/[.](js|ts|mjs|cjs|jsx|tsx|php|py|go|rs|java|rb|sh|conf|ini|ya?ml|json)$/.test(n)) return 'CFG';
+      return 'TXT';
+    }
+    function fmCrumbs() {
+      var box = document.getElementById('fm-breadcrumbs');
+      if (!box) return;
+      var parts = CURRENT_DIR.split('/').filter(Boolean);
+      var acc = '';
+      var html = '<button type="button" data-fm-crumb="">root</button>';
+      parts.forEach(function (p) {
+        acc = acc ? acc + '/' + p : p;
+        html += '<span class="sep">/</span><button type="button" data-fm-crumb="' + esc(acc) + '">' + esc(p) + '</button>';
+      });
+      box.innerHTML = html;
+    }
+    function fmRenderEntries(entries, basePath) {
+      var tbody = document.getElementById('fm-tbody');
+      var list = (entries || []).slice().sort(function (a, b) {
+        if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
+        return String(a.name).localeCompare(String(b.name));
+      });
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">This folder is empty. Upload a file or create one above.</div></td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map(function (ent) {
+        var p = ent.path || fmJoin(basePath, ent.name);
+        var editable = ent.kind === 'file';
+        return '<tr>' +
+          '<td><div class="fm-name"><span class="fm-icon">' + fmIcon(ent) + '</span>' +
+          '<button type="button" class="link" data-fm="open" data-kind="' + esc(ent.kind) + '" data-path="' + esc(p) + '">' + esc(ent.name) + '</button></div></td>' +
+          '<td>' + (ent.kind === 'dir' ? '-' : esc(fmSize(ent.size))) + '</td>' +
+          '<td class="muted">' + esc(fmDate(ent.updatedAt)) + '</td>' +
+          '<td><code>' + esc(ent.mode || '-') + '</code></td>' +
+          '<td><div class="fm-actions">' +
+          (editable ? '<button class="xs" data-fm="download" data-path="' + esc(p) + '">Download</button>' +
+            '<button class="xs" data-fm="edit" data-path="' + esc(p) + '">Edit</button>' : '') +
+          '<button class="xs" data-fm="rename" data-path="' + esc(p) + '">Rename</button>' +
+          '<button class="xs" data-fm="copy" data-path="' + esc(p) + '">Copy</button>' +
+          '<button class="xs" data-fm="chmod" data-path="' + esc(p) + '">Perm</button>' +
+          '<button class="xs danger" data-fm="delete" data-path="' + esc(p) + '">Del</button>' +
+          '</div></td></tr>';
+      }).join('');
+    }
+    async function loadFiles(relPath) {
+      if (typeof relPath === 'string') {
+        CURRENT_DIR = relPath.replace(/^[/]+/, '');
+      } else {
+        CURRENT_DIR = CURRENT_DIR.replace(/^[/]+/, '');
+      }
+      document.getElementById('fm-crumb').textContent = '/' + CURRENT_DIR;
+      fmCrumbs();
+      try {
+        var res = await api('/api/hosting/files?path=' + encodeURIComponent(CURRENT_DIR));
         if (res.kind === 'file') {
-          EDITING_FILE = res.path;
-          document.getElementById('fm-editing-path').textContent = res.path;
-          document.getElementById('fm-editor').value = res.content || '';
-          document.getElementById('fm-editor-box').classList.remove('hidden');
+          await fmEdit(res.path);
           return;
         }
-        document.getElementById('fm-tbody').innerHTML = (res.entries || []).map((ent) => {
-          const next = CURRENT_DIR ? (CURRENT_DIR.replace(/\\/$/, '') + '/' + ent.name) : ent.name;
-          return '<tr><td><a href="#" onclick="loadFiles(\\'' + esc(next) + '\\');return false;">' + (ent.kind === 'dir' ? '[DIR] ' : '') + esc(ent.name) + '</a></td><td>' + esc(ent.kind) + '</td><td>' + esc(ent.size) + ' B</td><td class="row">' +
-            (ent.kind === 'file' ? '<a href="/api/hosting/files/download?path=' + encodeURIComponent(next) + '" target="_blank"><button class="xs">DL</button></a>' : '') +
-            '<button class="xs" onclick="fmRename(\\'' + esc(next) + '\\')">Rename</button><button class="xs danger" onclick="fmDelete(\\'' + esc(next) + '\\')">Del</button></td></tr>';
-        }).join('');
+        fmRenderEntries(res.entries || [], CURRENT_DIR);
       } catch (err) { toast(err.message, 'danger'); }
     }
-    function fmUp() { const parts = CURRENT_DIR.split('/').filter(Boolean); parts.pop(); loadFiles(parts.join('/')); }
-    async function fmMkdir() { const n = document.getElementById('fm-new-name').value.trim(); if (!n) return; await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: CURRENT_DIR ? (CURRENT_DIR + '/' + n) : n, mkdir: true }) }); loadFiles(CURRENT_DIR); }
-    async function fmNewFile() { const n = document.getElementById('fm-new-name').value.trim(); if (!n) return; await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: CURRENT_DIR ? (CURRENT_DIR + '/' + n) : n, content: '' }) }); loadFiles(CURRENT_DIR); }
-    async function fmSaveFile() { if (!EDITING_FILE) return; await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: EDITING_FILE, content: document.getElementById('fm-editor').value }) }); toast('Saved ' + EDITING_FILE, 'ok'); }
+    function fmUp() {
+      var parts = CURRENT_DIR.split('/').filter(Boolean);
+      parts.pop();
+      loadFiles(parts.join('/'));
+    }
+    async function fmMkdir() {
+      var n = document.getElementById('fm-new-name').value.trim();
+      if (!n) { toast('Enter a folder name first', 'warn'); return; }
+      try {
+        await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: fmJoin(CURRENT_DIR, n), mkdir: true }) });
+        document.getElementById('fm-new-name').value = '';
+        toast('Folder created', 'ok');
+        await loadFiles(CURRENT_DIR);
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    async function fmNewFile() {
+      var n = document.getElementById('fm-new-name').value.trim();
+      if (!n) { toast('Enter a filename first', 'warn'); return; }
+      try {
+        await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: fmJoin(CURRENT_DIR, n), content: '' }) });
+        document.getElementById('fm-new-name').value = '';
+        toast('File created', 'ok');
+        await loadFiles(CURRENT_DIR);
+        await fmEdit(fmJoin(CURRENT_DIR, n));
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    async function fmEdit(path) {
+      try {
+        var res = await api('/api/hosting/files?path=' + encodeURIComponent(path));
+        if (res.kind !== 'file') { await loadFiles(path); return; }
+        if (res.binary) { toast('Binary file — download it instead of editing', 'warn'); return; }
+        if (res.editable === false) { toast('File is too large for the inline editor', 'warn'); return; }
+        EDITING_FILE = res.path;
+        var ta = document.getElementById('fm-editor');
+        ta.value = res.content || '';
+        document.getElementById('fm-editing-path').textContent = '/' + res.path;
+        var metaEl = document.getElementById('fm-editor-meta');
+        if (metaEl) metaEl.textContent = (res.size ? fmSize(res.size) : 'UTF-8') + ' · UTF-8';
+        document.getElementById('fm-editor-box').classList.remove('hidden');
+        fmUpdateGutter();
+        FM_DIRTY = false;
+        ta.scrollTop = 0;
+        ta.focus();
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    function fmUpdateGutter() {
+      var ta = document.getElementById('fm-editor');
+      var gutter = document.getElementById('fm-gutter');
+      if (!ta || !gutter) return;
+      var count = ta.value.split(String.fromCharCode(10)).length;
+      var out = '';
+      for (var i = 1; i <= count; i++) out += i + String.fromCharCode(10);
+      gutter.textContent = out;
+      var foot = document.getElementById('fm-editor-foot');
+      if (foot) foot.textContent = count + ' lines · Ctrl+S saves · Tab inserts two spaces';
+      FM_DIRTY = true;
+      fmSyncScroll();
+    }
+    function fmSyncScroll() {
+      var ta = document.getElementById('fm-editor');
+      var gutter = document.getElementById('fm-gutter');
+      if (ta && gutter) gutter.style.transform = 'translateY(' + (-ta.scrollTop) + 'px)';
+    }
+    function fmToggleWrap() {
+      var ta = document.getElementById('fm-editor');
+      var wrap = document.getElementById('fm-wrap');
+      ta.classList.toggle('wrap', wrap.checked);
+    }
+    function fmCloseEditor() {
+      if (FM_DIRTY && !window.confirm('Discard unsaved changes?')) return;
+      document.getElementById('fm-editor-box').classList.add('hidden');
+      EDITING_FILE = '';
+      FM_DIRTY = false;
+    }
+    async function fmSaveFile() {
+      if (!EDITING_FILE) return;
+      try {
+        await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: EDITING_FILE, content: document.getElementById('fm-editor').value }) });
+        FM_DIRTY = false;
+        toast('Saved /' + EDITING_FILE, 'ok');
+        await loadFiles(CURRENT_DIR);
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    async function fmUpload(input) {
+      var file = input.files && input.files[0];
+      if (!file) return;
+      var target = fmJoin(CURRENT_DIR, file.name);
+      try {
+        var res = await fetch('/api/hosting/files/upload?path=' + encodeURIComponent(target), {
+          method: 'POST',
+          headers: { 'content-type': 'application/octet-stream' },
+          body: file
+        });
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) throw new Error(data.message || 'Upload failed');
+        toast('Uploaded ' + file.name, 'ok');
+        await loadFiles(CURRENT_DIR);
+      } catch (err) { toast(err.message, 'danger'); }
+      finally { input.value = ''; }
+    }
     function fmRename(rel) {
-      openModal('Rename Item', '<input id="fm-ren-to" value="' + esc(rel) + '" /><div class="row" style="margin-top:10px;justify-content:flex-end;"><button class="primary" onclick="doFmRename(\\'' + esc(rel) + '\\')">Rename</button></div>');
+      openModal('Rename / Move Item',
+        '<div class="field"><label>New relative path</label><input id="fm-ren-to" value="' + esc(rel) + '" /></div>' +
+        '<div class="row" style="margin-top:10px;justify-content:flex-end;"><button class="secondary" onclick="closeModal()">Cancel</button><button class="primary" id="fm-ren-btn">Rename</button></div>');
+      document.getElementById('fm-ren-btn').onclick = async function () {
+        try {
+          await api('/api/hosting/files/rename', { method: 'POST', body: JSON.stringify({ from: rel, to: document.getElementById('fm-ren-to').value.trim() }) });
+          closeModal();
+          toast('Renamed', 'ok');
+          await loadFiles(CURRENT_DIR);
+        } catch (err) { toast(err.message, 'danger'); }
+      };
     }
-    async function doFmRename(from) {
-      await api('/api/hosting/files/rename', { method: 'POST', body: JSON.stringify({ from, to: document.getElementById('fm-ren-to').value.trim() }) });
-      closeModal();
-      loadFiles(CURRENT_DIR);
+    function fmCopy(rel) {
+      openModal('Copy Item',
+        '<div class="field"><label>Destination relative path</label><input id="fm-copy-to" value="' + esc(rel + '.copy') + '" /></div>' +
+        '<div class="row" style="margin-top:10px;justify-content:flex-end;"><button class="secondary" onclick="closeModal()">Cancel</button><button class="primary" id="fm-copy-btn">Copy</button></div>');
+      document.getElementById('fm-copy-btn').onclick = async function () {
+        try {
+          await api('/api/hosting/files/copy', { method: 'POST', body: JSON.stringify({ from: rel, to: document.getElementById('fm-copy-to').value.trim() }) });
+          closeModal();
+          toast('Copied', 'ok');
+          await loadFiles(CURRENT_DIR);
+        } catch (err) { toast(err.message, 'danger'); }
+      };
     }
-    async function fmDelete(rel) { await api('/api/hosting/files?path=' + encodeURIComponent(rel), { method: 'DELETE' }); loadFiles(CURRENT_DIR); }
+    function fmChmod(rel) {
+      openModal('Change Permissions',
+        '<div class="field"><label>Octal mode (example 644 or 755)</label><input id="fm-chmod-mode" value="644" /></div>' +
+        '<div class="row" style="margin-top:10px;justify-content:flex-end;"><button class="secondary" onclick="closeModal()">Cancel</button><button class="primary" id="fm-chmod-btn">Apply</button></div>');
+      document.getElementById('fm-chmod-btn').onclick = async function () {
+        try {
+          await api('/api/hosting/files/chmod', { method: 'POST', body: JSON.stringify({ path: rel, mode: document.getElementById('fm-chmod-mode').value.trim() }) });
+          closeModal();
+          toast('Permissions updated', 'ok');
+          await loadFiles(CURRENT_DIR);
+        } catch (err) { toast(err.message, 'danger'); }
+      };
+    }
+    function fmDelete(rel) {
+      confirmDialog('Delete Item', 'Delete ' + rel + '? Directories are removed recursively.', async function () {
+        try {
+          await api('/api/hosting/files?path=' + encodeURIComponent(rel), { method: 'DELETE' });
+          toast('Deleted', 'ok');
+          await loadFiles(CURRENT_DIR);
+        } catch (err) { toast(err.message, 'danger'); }
+      });
+    }
+    function fmSearch() {
+      clearTimeout(FM_SEARCH_TIMER);
+      FM_SEARCH_TIMER = setTimeout(async function () {
+        var q = document.getElementById('fm-search').value.trim();
+        if (!q) { await loadFiles(CURRENT_DIR); return; }
+        try {
+          var res = await api('/api/hosting/files/search', { method: 'POST', body: JSON.stringify({ path: CURRENT_DIR, query: q }) });
+          document.getElementById('fm-crumb').textContent = 'Search "' + q + '" · ' + res.results.length + ' match(es)';
+          fmRenderEntries(res.results, '');
+        } catch (err) { toast(err.message, 'danger'); }
+      }, 320);
+    }
+    function fmReload() { loadFiles(CURRENT_DIR); }
+    var FM_SHOW_HIDDEN = false;
+    function fmToggleHidden() { FM_SHOW_HIDDEN = !FM_SHOW_HIDDEN; loadFiles(CURRENT_DIR); }
+    async function fmZip() {
+      var name = (document.getElementById('fm-new-name').value.trim() || 'archive.zip');
+      try {
+        await api('/api/hosting/files/zip', { method: 'POST', body: JSON.stringify({ path: CURRENT_DIR, name: name }) });
+        toast('Zip created: ' + name, 'ok');
+        await loadFiles(CURRENT_DIR);
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    document.getElementById('fm-tbody').addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-fm]');
+      if (!btn) return;
+      var action = btn.getAttribute('data-fm');
+      var path = btn.getAttribute('data-path') || '';
+      if (action === 'open') {
+        if (btn.getAttribute('data-kind') === 'dir') loadFiles(path);
+        else fmEdit(path);
+      } else if (action === 'download') {
+        window.open('/api/hosting/files/download?path=' + encodeURIComponent(path), '_blank');
+      } else if (action === 'edit') fmEdit(path);
+      else if (action === 'rename') fmRename(path);
+      else if (action === 'copy') fmCopy(path);
+      else if (action === 'chmod') fmChmod(path);
+      else if (action === 'delete') fmDelete(path);
+    });
+    document.getElementById('fm-breadcrumbs').addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-fm-crumb]');
+      if (btn) loadFiles(btn.getAttribute('data-fm-crumb'));
+    });
+    document.getElementById('fm-editor').addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        fmSaveFile();
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        var ta = e.target;
+        var start = ta.selectionStart;
+        var end = ta.selectionEnd;
+        ta.value = ta.value.slice(0, start) + '  ' + ta.value.slice(end);
+        ta.selectionStart = ta.selectionEnd = start + 2;
+        fmUpdateGutter();
+      }
+    });
+
 
     document.getElementById('form-add-cron').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1498,6 +1999,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     });
 
     loadAll().then(loadSystemInspect).catch((e) => toast(e.message, 'danger'));
+    setInterval(function () { refreshLiveTelemetry(); }, 5000);
   </script>
 </body>
 </html>`
