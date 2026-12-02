@@ -1,4 +1,5 @@
 import type { CloudState } from '../types'
+import { CLOUD_FAVICON, CLOUD_LOGO_SVG } from './logo'
 import { CLIENT_COMMON_JS, escapeHtml, SHARED_STYLES } from './shared'
 
 export function renderAdminDashboardPage(username: string, state: CloudState): string {
@@ -10,15 +11,17 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(state.panelSettings.panelName)} — Cloud Admin</title>
+  <link rel="icon" href="${CLOUD_FAVICON}" />
   <style>${SHARED_STYLES}</style>
 </head>
 <body>
   <div class="layout">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-badge">P</div>
+        <span class="brand-logo">${CLOUD_LOGO_SVG}</span>
         <div style="min-width:0;">
           <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="sb-panel-name">${escapeHtml(state.panelSettings.panelName)}</div>
+          <span class="brand-cloud-tag">PhoeniXServ Cloud</span>
           <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">v${escapeHtml(state.panelSettings.panelVersion)} · <span id="sb-node-name">${escapeHtml(state.panelSettings.hostname)}</span></div>
         </div>
       </div>
