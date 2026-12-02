@@ -41,6 +41,9 @@ export interface ManagedServiceItem {
   autoStart: boolean
   memoryMb: number
   pid?: number
+  binaryPath?: string
+  detectedVersion?: string
+  systemdUnit?: string
   updatedAt: string
 }
 
@@ -203,11 +206,54 @@ export interface InstalledCloudPlugin {
   installedAt?: string
 }
 
+export interface DnsRecord {
+  id: string
+  type: 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'NS' | 'SRV'
+  name: string
+  value: string
+  ttl: number
+  priority?: number
+}
+
+export interface DnsZone {
+  id: string
+  tenantId: string
+  domain: string
+  nameservers: string[]
+  records: DnsRecord[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EmailAccount {
+  id: string
+  tenantId: string
+  domain: string
+  address: string
+  passwordHash: string
+  quotaMb: number
+  forwardTo?: string
+  status: 'active' | 'suspended'
+  createdAt: string
+}
+
+export interface ContainerItem {
+  id: string
+  name: string
+  image: string
+  ports: string
+  status: 'running' | 'exited' | 'paused'
+  runtime: 'docker' | 'sandbox'
+  createdAt: string
+}
+
 export interface BackupSnapshot {
   id: string
   scope: 'full' | 'site' | 'database'
   targetId?: string
   label: string
+  fileName?: string
+  sha256?: string
   sizeKb: number
   status: 'completed'
   createdAt: string
@@ -242,6 +288,9 @@ export interface CloudState {
   ftpAccounts: FtpAccount[]
   cronJobs: CronJobItem[]
   firewallRules: FirewallRule[]
+  dnsZones: DnsZone[]
+  emailAccounts: EmailAccount[]
+  containers: ContainerItem[]
   plans: HostingPlan[]
   tenants: TenantClient[]
   orders: HostingOrder[]

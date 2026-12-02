@@ -1,6 +1,7 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hashPassword, randomId } from '../core/auth'
+import { executeWorkspaceCommand, generateSslCertificateArtifacts } from '../core/executor'
 import {
   canAccessTenant,
   json,
@@ -143,15 +144,118 @@ export const hostingModule: CloudModule = {
       const body = await readBody<{ issuer?: 'letsencrypt' | 'phoenixserv-ca'; forceHttps?: boolean }>(
         ctx.request
       )
+      const issuer = body.issuer || 'letsencrypt'
+      const certInfo = generateSslCertificateArtifacts(ctx.workspaceRoot, site.domain, issuer)
       site.sslEnabled = true
-      site.sslIssuer = body.issuer || 'letsencrypt'
+      site.sslIssuer = issuer
       site.forceHttps = body.forceHttps !== false
       site.sslExpiresAt = new Date(Date.now() + 90 * 86400000).toISOString()
       site.updatedAt = new Date().toISOString()
       writeSiteArtifacts(site, ctx.workspaceRoot)
-      ctx.audit('site.ssl_issue', site.domain)
+      ctx.audit('site.ssl_issue', `${site.domain} (${certInfo.method})`)
       await ctx.save()
-      return json(site)
+      return json({ ...site, certificate: certInfo })
+    }
+
+    const siteVhostMatch = ctx.pathname.match(/^\/api\/hosting\/sites\/([^/]+)\/vhost$/)
+    if (siteVhostMatch) {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(siteVhostMatch[1])
+      const site = ctx.state.sites.find((s) => s.id === id)
+      if (!site) return json({ message: 'Site not found' }, 404)
+      if (!canAccessTenant(ctx, site.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const vhostPath = join(ctx.workspaceRoot, 'vhosts', site.webServer, `${site.domain}.conf`)
+      if (ctx.request.method === 'GET') {
+        const content = existsSafe(vhostPath)
+          ? readFileSync(vhostPath, 'utf8')
+          : generateVhostConfig(site, ctx.workspaceRoot)
+        return json({ id: site.id, domain: site.domain, webServer: site.webServer, vhostPath, content })
+      }
+      if (ctx.request.method === 'PUT') {
+        const body = await readBody<{ content?: string }>(ctx.request)
+        if (typeof body.content !== 'string' || !body.content.trim()) {
+          return json({ message: 'vhost content required' }, 400)
+        }
+        mkdirSync(join(ctx.workspaceRoot, 'vhosts', site.webServer), { recursive: true })
+        writeFileSync(vhostPath, body.content, 'utf8')
+        ctx.audit('site.vhost_edit', site.domain)
+        await ctx.save()
+        return json({ ok: true, vhostPath })
+      }
+    }
+
+    const siteDeployMatch = ctx.pathname.match(/^\/api\/hosting\/sites\/([^/]+)\/deploy-app$/)
+    if (siteDeployMatch && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(siteDeployMatch[1])
+      const site = ctx.state.sites.find((s) => s.id === id)
+      if (!site) return json({ message: 'Site not found' }, 404)
+      if (!canAccessTenant(ctx, site.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const body = await readBody<{
+        template?: 'wordpress' | 'laravel' | 'node-api' | 'python-wsgi' | 'static-landing'
+      }>(ctx.request)
+      const template = body.template || 'static-landing'
+      const siteRoot = resolveSafeSubpath(join(ctx.workspaceRoot, 'sites'), site.docRoot)
+      mkdirSync(siteRoot, { recursive: true })
+      const deployedFiles: string[] = []
+      if (template === 'wordpress') {
+        writeFileSync(
+          join(siteRoot, 'index.php'),
+          `<?php\n// PhoeniXServ WordPress Bootstrap for ${site.domain}\nheader('Content-Type: text/html; charset=utf-8');\necho "<h1>WordPress Starter - ${site.domain}</h1><p>PHP " . PHP_VERSION . "</p>";\n`,
+          'utf8'
+        )
+        writeFileSync(
+          join(siteRoot, 'wp-config-sample.php'),
+          `<?php\ndefine('DB_NAME', '${site.domain.replace(/[^a-z0-9]/gi, '_')}_wp');\ndefine('DB_HOST', '127.0.0.1');\n`,
+          'utf8'
+        )
+        site.runtimeType = 'php'
+        deployedFiles.push('index.php', 'wp-config-sample.php')
+      } else if (template === 'laravel') {
+        writeFileSync(
+          join(siteRoot, 'index.php'),
+          `<?php\n// Laravel-compatible Public Entry (${site.domain})\necho json_encode(['framework' => 'laravel-starter', 'domain' => '${site.domain}', 'status' => 'ok']);\n`,
+          'utf8'
+        )
+        writeFileSync(
+          join(siteRoot, '.env.example'),
+          `APP_NAME="${site.domain}"\nAPP_URL=https://${site.domain}\nDB_CONNECTION=mysql\n`,
+          'utf8'
+        )
+        site.runtimeType = 'php'
+        deployedFiles.push('index.php', '.env.example')
+      } else if (template === 'node-api') {
+        writeFileSync(
+          join(siteRoot, 'server.mjs'),
+          `import http from 'node:http';\nhttp.createServer((_, res) => {\n  res.writeHead(200, { 'content-type': 'application/json' });\n  res.end(JSON.stringify({ app: '${site.domain}', runtime: 'node', ok: true }));\n}).listen(process.env.PORT || 3000);\n`,
+          'utf8'
+        )
+        site.runtimeType = 'node'
+        deployedFiles.push('server.mjs')
+      } else if (template === 'python-wsgi') {
+        writeFileSync(
+          join(siteRoot, 'app.py'),
+          `def application(environ, start_response):\n    start_response('200 OK', [('Content-Type', 'text/plain')])\n    return [b'PhoeniXServ Python App - ${site.domain}']\n`,
+          'utf8'
+        )
+        site.runtimeType = 'python'
+        deployedFiles.push('app.py')
+      } else {
+        writeFileSync(
+          join(siteRoot, 'index.html'),
+          `<!doctype html><html><body style="font-family:sans-serif;background:#0f172a;color:#e2e8f0;padding:48px"><h1>${site.domain}</h1><p>Deployed with PhoeniXServ One-Click Installer.</p></body></html>`,
+          'utf8'
+        )
+        site.runtimeType = 'static'
+        deployedFiles.push('index.html')
+      }
+      site.updatedAt = new Date().toISOString()
+      writeSiteArtifacts(site, ctx.workspaceRoot)
+      ctx.audit('site.deploy_app', `${site.domain}:${template}`)
+      await ctx.save()
+      return json({ ok: true, template, deployedFiles, site })
     }
 
     const siteMatch = ctx.pathname.match(/^\/api\/hosting\/sites\/([^/]+)$/)
@@ -356,6 +460,23 @@ export const hostingModule: CloudModule = {
         }
       }
 
+      if (ctx.pathname === '/api/hosting/files/rename' && ctx.request.method === 'POST') {
+        const body = await readBody<{ from?: string; to?: string }>(ctx.request)
+        if (!body.from?.trim() || !body.to?.trim()) {
+          return json({ message: 'from and to paths required' }, 400)
+        }
+        try {
+          const srcPath = resolveSafeSubpath(scopeRoot, body.from)
+          const dstPath = resolveSafeSubpath(scopeRoot, body.to)
+          renameSync(srcPath, dstPath)
+          ctx.audit('files.rename', `${body.from} -> ${body.to}`)
+          await ctx.save()
+          return json({ ok: true, from: body.from, to: body.to })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Rename failed' }, 400)
+        }
+      }
+
       if (ctx.pathname === '/api/hosting/files' && ctx.request.method === 'DELETE') {
         const rel = ctx.url.searchParams.get('path') || ''
         if (!rel.trim()) return json({ message: 'Cannot delete root' }, 400)
@@ -410,12 +531,22 @@ export const hostingModule: CloudModule = {
       const job = ctx.state.cronJobs.find((c) => c.id === id)
       if (!job) return json({ message: 'Cron job not found' }, 404)
       if (!canAccessTenant(ctx, job.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const execRes = await executeWorkspaceCommand(
+        ctx.state.panelSettings.execMode,
+        ctx.workspaceRoot,
+        job.command,
+        8000
+      )
       job.lastRunAt = new Date().toISOString()
-      job.lastStatus = 'ok'
-      job.lastOutput = `Executed (${ctx.state.panelSettings.execMode}): ${job.command}`
-      ctx.audit('cron.run', job.name)
+      job.lastStatus = execRes.ok ? 'ok' : 'error'
+      job.lastOutput =
+        `[exit ${execRes.exitCode}, ${execRes.durationMs}ms] ${(execRes.stdout || execRes.stderr || 'OK').trim()}`.slice(
+          0,
+          1000
+        )
+      ctx.audit('cron.run', `${job.name} (${job.lastStatus})`)
       await ctx.save()
-      return json(job)
+      return json({ ...job, execution: execRes })
     }
 
     const cronMatch = ctx.pathname.match(/^\/api\/hosting\/cron\/([^/]+)$/)

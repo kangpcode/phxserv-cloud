@@ -1,12 +1,39 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  controlServiceUnit,
+  probeHostService,
+  readServiceLogLines
+} from '../core/executor'
 import { json, readBody, requireAdmin } from '../core/http'
 import { syncSoftwareCatalogFromPortal } from '../core/portalClient'
 import type { CloudModule } from '../types'
 
+function defaultServiceConfig(app: string): string {
+  if (app === 'nginx') {
+    return `worker_processes auto;\nevents { worker_connections 1024; }\nhttp {\n  include mime.types;\n  default_type application/octet-stream;\n  sendfile on;\n  keepalive_timeout 65;\n  gzip on;\n}\n`
+  }
+  if (app === 'caddy') {
+    return `{\n  admin localhost:2019\n  email admin@localhost\n}\n`
+  }
+  if (app === 'php') {
+    return `[PHP]\nmemory_limit = 256M\nupload_max_filesize = 64M\npost_max_size = 64M\nmax_execution_time = 60\n`
+  }
+  if (app === 'mysql' || app === 'mariadb') {
+    return `[mysqld]\nbind-address = 127.0.0.1\nport = 3306\nmax_connections = 200\ninnodb_buffer_pool_size = 256M\n`
+  }
+  if (app === 'redis') {
+    return `bind 127.0.0.1\nport 6379\nmaxmemory 256mb\nmaxmemory-policy allkeys-lru\n`
+  }
+  return `# PhoeniXServ managed config for ${app}\n`
+}
+
 export const servicesModule: CloudModule = {
   id: 'services',
   name: 'PhoeniXServ Runtime Manager',
-  version: '1.0.0',
-  description: 'Manage Nginx, Caddy, Apache, PHP-FPM, MySQL, Redis, and software versions synced from Portal.',
+  version: '1.1.0',
+  description:
+    'Manage Nginx, Caddy, Apache, PHP-FPM, MySQL, Redis, host binary detection, config & logs synced from Portal.',
   async handle(ctx) {
     if (ctx.pathname === '/api/services' && ctx.request.method === 'GET') {
       const err = requireAdmin(ctx)
@@ -23,6 +50,72 @@ export const servicesModule: CloudModule = {
       return json({ ...result, services: ctx.state.services })
     }
 
+    if (ctx.pathname === '/api/services/probe' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const now = new Date().toISOString()
+      const probed = ctx.state.services.map((svc) => {
+        const hostInfo = probeHostService(svc.app)
+        svc.binaryPath = hostInfo.binaryPath
+        svc.detectedVersion = hostInfo.versionText
+        if (ctx.state.panelSettings.execMode === 'systemd' && hostInfo.found) {
+          svc.status = hostInfo.activeInSystemd ? 'running' : 'stopped'
+        }
+        svc.updatedAt = now
+        return {
+          id: svc.id,
+          app: svc.app,
+          found: hostInfo.found,
+          binaryPath: hostInfo.binaryPath,
+          versionText: hostInfo.versionText,
+          activeInSystemd: hostInfo.activeInSystemd
+        }
+      })
+      ctx.audit('services.probe_host', `${probed.filter((p) => p.found).length} detected`)
+      await ctx.save()
+      return json({ ok: true, probed, services: ctx.state.services })
+    }
+
+    const logsMatch = ctx.pathname.match(/^\/api\/services\/([^/]+)\/logs$/)
+    if (logsMatch && ctx.request.method === 'GET') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const id = decodeURIComponent(logsMatch[1])
+      const svc = ctx.state.services.find((s) => s.id === id || s.app === id)
+      if (!svc) return json({ message: 'Service not found' }, 404)
+      const lines = Math.min(300, Math.max(10, Number(ctx.url.searchParams.get('lines') || 80)))
+      const output = readServiceLogLines(ctx.state.panelSettings.execMode, ctx.workspaceRoot, svc.app, lines)
+      return json({ id: svc.id, app: svc.app, logs: output })
+    }
+
+    const cfgMatch = ctx.pathname.match(/^\/api\/services\/([^/]+)\/config$/)
+    if (cfgMatch) {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const id = decodeURIComponent(cfgMatch[1])
+      const svc = ctx.state.services.find((s) => s.id === id || s.app === id)
+      if (!svc) return json({ message: 'Service not found' }, 404)
+      const cfgDir = join(ctx.workspaceRoot, 'configs')
+      mkdirSync(cfgDir, { recursive: true })
+      const cfgPath = join(cfgDir, `${svc.app}.conf`)
+      if (ctx.request.method === 'GET') {
+        if (!existsSync(cfgPath)) {
+          writeFileSync(cfgPath, defaultServiceConfig(svc.app), 'utf8')
+        }
+        return json({ id: svc.id, app: svc.app, path: cfgPath, content: readFileSync(cfgPath, 'utf8') })
+      }
+      if (ctx.request.method === 'PUT') {
+        const body = await readBody<{ content?: string }>(ctx.request)
+        if (typeof body.content !== 'string') {
+          return json({ message: 'content string is required' }, 400)
+        }
+        writeFileSync(cfgPath, body.content, 'utf8')
+        ctx.audit('service.config_save', svc.app)
+        await ctx.save()
+        return json({ ok: true, id: svc.id, app: svc.app, path: cfgPath })
+      }
+    }
+
     const actionMatch = ctx.pathname.match(/^\/api\/services\/([^/]+)\/(start|stop|restart|install)$/)
     if (actionMatch && ctx.request.method === 'POST') {
       const err = requireAdmin(ctx)
@@ -33,15 +126,27 @@ export const servicesModule: CloudModule = {
       if (!svc) return json({ message: 'Service not found' }, 404)
 
       const now = new Date().toISOString()
-      if (action === 'start' || action === 'restart') {
-        svc.status = 'running'
-        svc.pid = svc.pid || 1000 + Math.floor(Math.random() * 8000)
-        svc.memoryMb = svc.memoryMb || 48
-        svc.updatedAt = now
-      } else if (action === 'stop') {
-        svc.status = 'stopped'
-        svc.pid = undefined
-        svc.memoryMb = 0
+      let unitResult: { ok: boolean; output: string } | undefined
+
+      if (action === 'start' || action === 'stop' || action === 'restart') {
+        unitResult = await controlServiceUnit(
+          ctx.state.panelSettings.execMode,
+          ctx.workspaceRoot,
+          svc.app,
+          action
+        )
+        if (!unitResult.ok && ctx.state.panelSettings.execMode === 'systemd') {
+          return json({ message: unitResult.output, service: svc }, 500)
+        }
+        if (action === 'start' || action === 'restart') {
+          svc.status = 'running'
+          svc.pid = svc.pid || 1000 + Math.floor(Math.random() * 8000)
+          svc.memoryMb = svc.memoryMb || 48
+        } else {
+          svc.status = 'stopped'
+          svc.pid = undefined
+          svc.memoryMb = 0
+        }
         svc.updatedAt = now
       } else if (action === 'install') {
         const body = await readBody<{ version?: string }>(ctx.request)
@@ -52,7 +157,7 @@ export const servicesModule: CloudModule = {
 
       ctx.audit(`service.${action}`, `${svc.app}:${svc.installedVersion}`)
       await ctx.save()
-      return json(svc)
+      return json({ ...svc, executionOutput: unitResult?.output })
     }
 
     return null

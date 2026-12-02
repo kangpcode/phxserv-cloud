@@ -1,6 +1,10 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { hashPassword, randomId } from '../core/auth'
-import { canAccessTenant, json, readBody, requireAdmin, requireAuth } from '../core/http'
+import { computeDirectorySizeMb } from '../core/executor'
+import { canAccessTenant, html, json, readBody, requireAdmin, requireAuth } from '../core/http'
 import type { CloudModule, HostingPlan, TenantClient, WebsiteSite } from '../types'
+import { generateVhostConfig } from './hosting'
 
 function provisionForInvoice(
   ctx: Parameters<CloudModule['handle']>[0],
@@ -14,12 +18,25 @@ function provisionForInvoice(
   inv.paidAt = now
   inv.paymentMethod = paymentMethod
 
+  const tenant = ctx.state.tenants.find((t) => t.id === inv.tenantId)
+  if (tenant && tenant.status === 'suspended') {
+    const stillOverdue = ctx.state.invoices.some(
+      (other) => other.tenantId === tenant.id && other.id !== inv.id && other.status === 'overdue'
+    )
+    if (!stillOverdue) {
+      tenant.status = 'active'
+      tenant.updatedAt = now
+      for (const s of ctx.state.sites) {
+        if (s.tenantId === tenant.id) s.status = 'active'
+      }
+    }
+  }
+
   let provisionedSite: WebsiteSite | null = null
   if (inv.orderId) {
     const order = ctx.state.orders.find((o) => o.id === inv.orderId)
     if (order && order.status !== 'active') {
       order.status = 'active'
-      const tenant = ctx.state.tenants.find((t) => t.id === order.tenantId)
       if (tenant) {
         tenant.status = 'active'
         tenant.planId = order.planId
@@ -43,6 +60,16 @@ function provisionForInvoice(
           createdAt: now,
           updatedAt: now
         }
+        const siteDir = join(ctx.workspaceRoot, 'sites', site.docRoot)
+        mkdirSync(siteDir, { recursive: true })
+        writeFileSync(
+          join(siteDir, 'index.html'),
+          `<!doctype html><html><body style="font-family:sans-serif;padding:40px"><h1>${site.domain}</h1><p>Auto-provisioned via WHMCS Billing.</p></body></html>`,
+          'utf8'
+        )
+        const vhostDir = join(ctx.workspaceRoot, 'vhosts', site.webServer)
+        mkdirSync(vhostDir, { recursive: true })
+        writeFileSync(join(vhostDir, `${site.domain}.conf`), generateVhostConfig(site, ctx.workspaceRoot), 'utf8')
         ctx.state.sites.unshift(site)
         provisionedSite = site
       }
@@ -88,6 +115,28 @@ export const billingModule: CloudModule = {
       ctx.audit('plan.create', plan.name)
       await ctx.save()
       return json(plan, 201)
+    }
+
+    const planMatch = ctx.pathname.match(/^\/api\/billing\/plans\/([^/]+)$/)
+    if (planMatch) {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const id = decodeURIComponent(planMatch[1])
+      const idx = ctx.state.plans.findIndex((p) => p.id === id)
+      if (idx === -1) return json({ message: 'Plan not found' }, 404)
+      if (ctx.request.method === 'PATCH') {
+        const body = await readBody<Partial<HostingPlan>>(ctx.request)
+        ctx.state.plans[idx] = { ...ctx.state.plans[idx], ...body, id }
+        ctx.audit('plan.update', ctx.state.plans[idx].name)
+        await ctx.save()
+        return json(ctx.state.plans[idx])
+      }
+      if (ctx.request.method === 'DELETE') {
+        const [removed] = ctx.state.plans.splice(idx, 1)
+        ctx.audit('plan.delete', removed.name)
+        await ctx.save()
+        return json({ ok: true })
+      }
     }
 
     // TENANTS / CLIENTS
@@ -244,6 +293,52 @@ export const billingModule: CloudModule = {
       return json(ctx.state.invoices.filter((i) => canAccessTenant(ctx, i.tenantId)))
     }
 
+    if (ctx.pathname === '/api/billing/invoices' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{
+        tenantId?: string
+        description?: string
+        amount?: number
+        tax?: number
+        currency?: string
+      }>(ctx.request)
+      if (!body.tenantId || !body.description?.trim()) {
+        return json({ message: 'tenantId and description required' }, 400)
+      }
+      const amount = Math.max(0, Number(body.amount ?? 10))
+      const tax = Math.max(0, Number(body.tax ?? 0))
+      const invoice = {
+        id: randomId('inv_', 6),
+        number: `INV-2026-${String(ctx.state.invoices.length + 1).padStart(4, '0')}`,
+        tenantId: body.tenantId,
+        description: body.description.trim(),
+        amount,
+        tax,
+        total: amount + tax,
+        currency: body.currency || 'USD',
+        status: 'unpaid' as const,
+        dueDate: new Date(Date.now() + 7 * 86400000).toISOString(),
+        createdAt: new Date().toISOString()
+      }
+      ctx.state.invoices.unshift(invoice)
+      ctx.audit('invoice.create', invoice.number)
+      await ctx.save()
+      return json(invoice, 201)
+    }
+
+    const receiptMatch = ctx.pathname.match(/^\/api\/billing\/invoices\/([^/]+)\/receipt$/)
+    if (receiptMatch && ctx.request.method === 'GET') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(receiptMatch[1])
+      const inv = ctx.state.invoices.find((i) => i.id === id)
+      if (!inv) return json({ message: 'Invoice not found' }, 404)
+      if (!canAccessTenant(ctx, inv.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const tenant = ctx.state.tenants.find((t) => t.id === inv.tenantId)
+      return html(`<!doctype html><html><head><meta charset="utf-8"><title>Invoice ${inv.number}</title><style>body{font-family:sans-serif;max-width:720px;margin:40px auto;color:#0f172a;padding:24px;border:1px solid #cbd5e1;border-radius:10px}table{width:100%;border-collapse:collapse;margin-top:20px}td,th{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left}.badge{padding:3px 10px;border-radius:999px;background:${inv.status === 'paid' ? '#dcfce7;color:#166534' : '#fef3c7;color:#92400e'}}</style></head><body><h1>${ctx.state.panelSettings.panelName}</h1><p><strong>Invoice:</strong> ${inv.number} <span class="badge">${inv.status.toUpperCase()}</span></p><p><strong>Billed To:</strong> ${tenant?.name || inv.tenantId} (${tenant?.email || ''})</p><table><thead><tr><th>Description</th><th>Amount</th><th>Tax</th><th>Total</th></tr></thead><tbody><tr><td>${inv.description}</td><td>${inv.currency} ${inv.amount}</td><td>${inv.currency} ${inv.tax}</td><td><strong>${inv.currency} ${inv.total}</strong></td></tr></tbody></table><p style="margin-top:20px;color:#64748b">Due: ${inv.dueDate.slice(0, 10)}${inv.paidAt ? ' · Paid: ' + inv.paidAt.slice(0, 10) : ''}</p></body></html>`)
+    }
+
     const payMatch = ctx.pathname.match(/^\/api\/billing\/invoices\/([^/]+)\/pay$/)
     if (payMatch && ctx.request.method === 'POST') {
       const err = requireAuth(ctx)
@@ -257,6 +352,44 @@ export const billingModule: CloudModule = {
       ctx.audit('invoice.paid_and_provisioned', existing.number)
       await ctx.save()
       return json(updated)
+    }
+
+    const webhookMatch = ctx.pathname.match(/^\/api\/billing\/webhooks\/([^/]+)$/)
+    if (webhookMatch && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const provider = decodeURIComponent(webhookMatch[1])
+      const body = await readBody<{ invoiceId?: string; invoiceNumber?: string; status?: string }>(
+        ctx.request
+      )
+      const target = ctx.state.invoices.find(
+        (i) =>
+          (body.invoiceId && i.id === body.invoiceId) ||
+          (body.invoiceNumber && i.number === body.invoiceNumber)
+      )
+      if (!target) return json({ message: 'Invoice not found for webhook' }, 404)
+      if ((body.status || 'paid').toLowerCase() === 'paid') {
+        const res = provisionForInvoice(ctx, target.id, `Webhook (${provider})`)
+        ctx.audit('billing.webhook_paid', `${provider}:${target.number}`)
+        await ctx.save()
+        return json({ ok: true, provider, ...res })
+      }
+      return json({ ok: true, provider, ignored: true })
+    }
+
+    if (ctx.pathname === '/api/billing/recalc-usage' && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const updatedTenants: Array<{ id: string; diskUsedMb: number }> = []
+      for (const t of ctx.state.tenants) {
+        if (!canAccessTenant(ctx, t.id)) continue
+        t.diskUsedMb = computeDirectorySizeMb(join(ctx.workspaceRoot, 'sites', t.id))
+        t.updatedAt = new Date().toISOString()
+        updatedTenants.push({ id: t.id, diskUsedMb: t.diskUsedMb })
+      }
+      ctx.audit('billing.recalc_usage', `${updatedTenants.length} tenants`)
+      await ctx.save()
+      return json({ ok: true, updatedTenants })
     }
 
     if (ctx.pathname === '/api/billing/run-lifecycle' && ctx.request.method === 'POST') {

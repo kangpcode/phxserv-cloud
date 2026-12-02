@@ -272,6 +272,45 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
       { id: 'fw_443', port: '443', protocol: 'tcp', action: 'allow', source: '0.0.0.0/0', comment: 'HTTPS', enabled: true, createdAt: now },
       { id: 'fw_8888', port: '8888', protocol: 'tcp', action: 'allow', source: '0.0.0.0/0', comment: 'PhoeniXServ Cloud Panel', enabled: true, createdAt: now }
     ],
+    dnsZones: [
+      {
+        id: 'dns_demo',
+        tenantId: 'ten_demo',
+        domain: 'demo-client.test',
+        nameservers: ['ns1.phxserv.cloud', 'ns2.phxserv.cloud'],
+        records: [
+          { id: 'rec_a_root', type: 'A', name: '@', value: '127.0.0.1', ttl: 300 },
+          { id: 'rec_a_app', type: 'A', name: 'app', value: '127.0.0.1', ttl: 300 },
+          { id: 'rec_mx', type: 'MX', name: '@', value: 'mail.demo-client.test', ttl: 3600, priority: 10 },
+          { id: 'rec_spf', type: 'TXT', name: '@', value: 'v=spf1 mx a ~all', ttl: 3600 }
+        ],
+        createdAt: now,
+        updatedAt: now
+      }
+    ],
+    emailAccounts: [
+      {
+        id: 'mail_demo',
+        tenantId: 'ten_demo',
+        domain: 'demo-client.test',
+        address: 'admin@demo-client.test',
+        passwordHash: hashPassword('mail12345'),
+        quotaMb: 1024,
+        status: 'active',
+        createdAt: now
+      }
+    ],
+    containers: [
+      {
+        id: 'cnt_redis_edge',
+        name: 'phx-edge-cache',
+        image: 'redis:7-alpine',
+        ports: '127.0.0.1:6380->6379/tcp',
+        status: 'exited',
+        runtime: 'sandbox',
+        createdAt: now
+      }
+    ],
     orders: [
       {
         id: 'ord_demo',
@@ -400,15 +439,27 @@ export class CloudStore {
 
   load(): CloudState {
     if (this.state) return this.state
+    const seeded = createSeedCloudState(this.env)
     if (this.filePath && existsSync(this.filePath)) {
       try {
-        this.state = JSON.parse(readFileSync(this.filePath, 'utf8')) as CloudState
+        const loaded = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<CloudState>
+        this.state = {
+          ...seeded,
+          ...loaded,
+          panelSettings: { ...seeded.panelSettings, ...(loaded.panelSettings || {}) },
+          portal: { ...seeded.portal, ...(loaded.portal || {}) },
+          dnsZones: Array.isArray(loaded.dnsZones) ? loaded.dnsZones : seeded.dnsZones,
+          emailAccounts: Array.isArray(loaded.emailAccounts)
+            ? loaded.emailAccounts
+            : seeded.emailAccounts,
+          containers: Array.isArray(loaded.containers) ? loaded.containers : seeded.containers
+        }
         return this.state
       } catch {
         // Re-seed if corrupted
       }
     }
-    this.state = createSeedCloudState(this.env)
+    this.state = seeded
     this.saveSync()
     return this.state
   }

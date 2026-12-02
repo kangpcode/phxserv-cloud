@@ -6,13 +6,15 @@ Monolith Modular Cloud Hosting Panel combining **cPanel + WHMCS + PhoeniXServ + 
 
 ## Architecture
 
-- **`src/core/`**: Auth (`scrypt` password hashing + signed `HttpOnly` HMAC-SHA256 cookies), atomic JSON store (`CloudStore`), Portal API client (`portalClient.ts`), `ModuleRegistry`, and tenant/path-safe HTTP utilities.
+- **`src/core/`**: Auth (`scrypt` password hashing + signed `HttpOnly` HMAC-SHA256 cookies), atomic JSON store (`CloudStore`), OS/System executor (`executor.ts` with `dry-run` vs `systemd` dual-mode), Portal API client (`portalClient.ts`), `ModuleRegistry`, and tenant/path-safe HTTP utilities.
 - **`src/modules/`**:
-  - `telemetry`: Real-time CPU, RAM, load, uptime, and panel inventory counts (`GET /api/telemetry`).
-  - `services`: PhoeniXServ runtime orchestration (Nginx, Caddy, Apache, PHP, MariaDB, Redis) + Portal software catalog sync (`GET /api/services`, `POST /api/services/sync`, `POST /api/services/:id/{start|stop|restart|install}`).
-  - `hosting`: cPanel/aaPanel features — Website deployments with real Nginx/Caddy/Apache virtual host generation, Let's Encrypt SSL issuance/renewal, multi-engine databases, FTP accounts, sandboxed File Manager (traversal-safe), Cron job runner, and Firewall/WAF rules.
-  - `billing`: WHMCS automation — Hosting plans, client/tenant accounts, order -> invoice generation, instant payment auto-provisioning, overdue lifecycle suspension, and support tickets.
-  - `plugins`: aaPanel-style Plugin Marketplace with Portal license-tier gating (`free`, `pro`, `enterprise`), cloud snapshot backups, and Portal control actions (ping, license verification, activation request, heartbeat, update check).
+  - `telemetry`: Real-time CPU, RAM, load, disk, and panel inventory counts (`GET /api/telemetry`).
+  - `services`: PhoeniXServ runtime orchestration (Nginx, Caddy, Apache, PHP, MariaDB, Redis), host binary probe, service log viewer, config editor & Portal software catalog sync.
+  - `hosting`: cPanel/aaPanel features — Website deployments with real Nginx/Caddy/Apache virtual host editor, OpenSSL/Let's Encrypt SSL certificates, One-Click App Deployer (WordPress/Laravel/Node/Python/Static), multi-engine databases, FTP accounts, sandboxed File Manager + rename, live Cron runner, and Firewall/WAF rules.
+  - `dns-email`: Authoritative DNS zones & record manager with RFC-1035 BIND export + domain email mailbox accounts.
+  - `billing`: WHMCS automation — Hosting plans CRUD, client/tenant accounts, disk usage recalculation, order -> invoice generation, instant payment & webhook auto-provisioning, printable HTML receipts, overdue lifecycle suspension, and support tickets.
+  - `plugins`: aaPanel-style Plugin Marketplace with real tool execution (`execute`) and Portal license-tier gating (`free`, `pro`, `enterprise`), verified backup snapshots with download & restore, and Portal control actions.
+  - `system-ops`: Live TCP listening port & host process monitor, Docker/container manager, and admin Web Console Terminal.
 - **`src/app.ts` & `src/ui.ts`**: Auth-protected REST API + role-based web dashboards (`/login`, `/admin`, `/client`).
 
 ## Quick Start

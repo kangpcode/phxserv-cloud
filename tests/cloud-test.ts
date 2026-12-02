@@ -302,6 +302,20 @@ async function runTests() {
       body: JSON.stringify({ scope: 'full', label: 'Integration Snapshot' })
     })
     assert.equal(bkpCreate.status, 201)
+    const bkpJson = (await bkpCreate.json()) as { id: string; fileName: string; sha256: string }
+    assert.ok(bkpJson.fileName && bkpJson.sha256)
+    assert.ok(existsSync(join(tempRoot, 'backups', bkpJson.fileName)))
+
+    const bkpDownload = await callApp(app, `/api/backups/${bkpJson.id}/download`, {
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(bkpDownload.status, 200)
+
+    const bkpRestore = await callApp(app, `/api/backups/${bkpJson.id}/restore`, {
+      method: 'POST',
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(bkpRestore.status, 200)
 
     const fwAdd = await callApp(app, '/api/security/firewall', {
       method: 'POST',
@@ -309,6 +323,158 @@ async function runTests() {
       body: JSON.stringify({ port: '6379', protocol: 'tcp', action: 'deny', comment: 'Block public Redis' })
     })
     assert.equal(fwAdd.status, 201)
+
+    // 8. Service probe, logs, config editor
+    const probeRes = await callApp(app, '/api/services/probe', {
+      method: 'POST',
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(probeRes.status, 200)
+
+    const svcLogsRes = await callApp(app, '/api/services/svc_nginx/logs', {
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(svcLogsRes.status, 200)
+    const svcLogsJson = (await svcLogsRes.json()) as { logs: string }
+    assert.ok(svcLogsJson.logs.includes('nginx.service'))
+
+    const svcCfgGet = await callApp(app, '/api/services/svc_nginx/config', {
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(svcCfgGet.status, 200)
+    const svcCfgPut = await callApp(app, '/api/services/svc_nginx/config', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ content: 'worker_processes 2;\n' })
+    })
+    assert.equal(svcCfgPut.status, 200)
+
+    // 9. One-Click App Deploy, SSL PEM artifacts, Vhost Editor & File Rename
+    const deployRes = await callApp(app, `/api/hosting/sites/${siteBody.id}/deploy-app`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ template: 'wordpress' })
+    })
+    assert.equal(deployRes.status, 200)
+    assert.ok(existsSync(join(tempRoot, 'sites', 'ten_demo/shop.acme.test/public/wp-config-sample.php')))
+
+    const sslIssueRes = await callApp(app, `/api/hosting/sites/${siteBody.id}/ssl`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ issuer: 'letsencrypt', forceHttps: true })
+    })
+    assert.equal(sslIssueRes.status, 200)
+    assert.ok(existsSync(join(tempRoot, 'ssl', 'shop.acme.test', 'fullchain.pem')))
+
+    const vhostGet = await callApp(app, `/api/hosting/sites/${siteBody.id}/vhost`, {
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(vhostGet.status, 200)
+    const vhostPut = await callApp(app, `/api/hosting/sites/${siteBody.id}/vhost`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ content: 'shop.acme.test {\n  respond "custom"\n}\n' })
+    })
+    assert.equal(vhostPut.status, 200)
+
+    const renameRes = await callApp(app, '/api/hosting/files/rename', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        from: 'ten_demo/shop.acme.test/public/hello.txt',
+        to: 'ten_demo/shop.acme.test/public/hello-renamed.txt'
+      })
+    })
+    assert.equal(renameRes.status, 200)
+    assert.ok(existsSync(join(tempRoot, 'sites', 'ten_demo/shop.acme.test/public/hello-renamed.txt')))
+
+    // 10. DNS Zones, BIND zone export & Email Accounts
+    const dnsCreate = await callApp(app, '/api/dns/zones', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: clientCookie },
+      body: JSON.stringify({ domain: 'clientzone.test', ipAddress: '203.0.113.10' })
+    })
+    assert.equal(dnsCreate.status, 201)
+    const dnsJson = (await dnsCreate.json()) as { id: string; bindPreview: string }
+    assert.ok(dnsJson.bindPreview.includes('$ORIGIN clientzone.test.'))
+
+    const recAdd = await callApp(app, `/api/dns/zones/${dnsJson.id}/records`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: clientCookie },
+      body: JSON.stringify({ type: 'CNAME', name: 'api', value: 'clientzone.test.' })
+    })
+    assert.equal(recAdd.status, 201)
+
+    const bindRes = await callApp(app, `/api/dns/zones/${dnsJson.id}/bind`, {
+      headers: { cookie: clientCookie }
+    })
+    assert.equal(bindRes.status, 200)
+    assert.ok((await bindRes.text()).includes('IN CNAME clientzone.test.'))
+
+    const mailCreate = await callApp(app, '/api/email/accounts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: clientCookie },
+      body: JSON.stringify({ address: 'support@clientzone.test', quotaMb: 2048 })
+    })
+    assert.equal(mailCreate.status, 201)
+
+    // 11. System monitor, Web Terminal & Docker containers
+    const portsRes = await callApp(app, '/api/system/ports', { headers: { cookie: adminCookie } })
+    assert.equal(portsRes.status, 200)
+    const procsRes = await callApp(app, '/api/system/processes', { headers: { cookie: adminCookie } })
+    assert.equal(procsRes.status, 200)
+
+    const termEcho = await callApp(app, '/api/system/terminal', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ command: 'echo hello_terminal' })
+    })
+    assert.equal(termEcho.status, 200)
+    const termJson = (await termEcho.json()) as { ok: boolean; stdout: string }
+    assert.equal(termJson.ok, true)
+    assert.ok(termJson.stdout.includes('hello_terminal'))
+
+    const cntCreate = await callApp(app, '/api/docker/containers', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ name: 'worker-1', image: 'node:22-alpine', ports: '4000:4000' })
+    })
+    assert.equal(cntCreate.status, 201)
+    const cntJson = (await cntCreate.json()) as { id: string }
+    const cntStop = await callApp(app, `/api/docker/containers/${cntJson.id}/stop`, {
+      method: 'POST',
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(cntStop.status, 200)
+    assert.equal(((await cntStop.json()) as { status: string }).status, 'exited')
+
+    // 12. Plugin execution (Fail2Ban & Nginx WAF) + Billing Receipt, Usage Recalc & Webhook
+    const f2bExec = await callApp(app, '/api/plugins/fail2ban-shield/execute', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ ip: '198.51.100.77' })
+    })
+    assert.equal(f2bExec.status, 200)
+
+    const wafExec = await callApp(app, '/api/plugins/nginx-waf/execute', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ rateLimitRps: 75 })
+    })
+    assert.equal(wafExec.status, 200)
+    assert.ok(existsSync(join(tempRoot, 'vhosts', 'waf.conf')))
+
+    const receiptRes = await callApp(app, `/api/billing/invoices/${orderJson.invoice.id}/receipt`, {
+      headers: { cookie: clientCookie }
+    })
+    assert.equal(receiptRes.status, 200)
+    assert.ok((await receiptRes.text()).includes('PAID'))
+
+    const recalcRes = await callApp(app, '/api/billing/recalc-usage', {
+      method: 'POST',
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(recalcRes.status, 200)
 
     const expRes = await callApp(app, '/api/export', { headers: { cookie: adminCookie } })
     assert.equal(expRes.status, 200)

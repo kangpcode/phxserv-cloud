@@ -11,9 +11,11 @@ import { canAccessTenant, html, json, readBody, redirect, requireAdmin, requireA
 import { ModuleRegistry } from './core/moduleRegistry'
 import { CloudStore, createSeedCloudState, resolveWorkspaceRoot } from './core/store'
 import { billingModule } from './modules/billing'
+import { dnsEmailModule } from './modules/dnsEmail'
 import { hostingModule } from './modules/hosting'
 import { pluginsAndPortalModule } from './modules/plugins'
 import { servicesModule } from './modules/services'
+import { systemOpsModule } from './modules/systemOps'
 import { telemetryModule } from './modules/telemetry'
 import type { CloudEnv, CloudRequestContext, CloudState } from './types'
 import { renderAdminDashboardPage, renderClientDashboardPage, renderCloudLoginPage } from './ui'
@@ -53,6 +55,11 @@ function sanitizeStateForRole(state: CloudState, ctx: CloudRequestContext): Reco
     ftpAccounts: safeFtp,
     cronJobs: state.cronJobs.filter((c) => canAccessTenant(ctx, c.tenantId)),
     firewallRules: isAdmin ? state.firewallRules : [],
+    dnsZones: state.dnsZones.filter((z) => canAccessTenant(ctx, z.tenantId)),
+    emailAccounts: state.emailAccounts
+      .filter((e) => canAccessTenant(ctx, e.tenantId))
+      .map(({ passwordHash: _p, ...safe }) => safe),
+    containers: isAdmin ? state.containers : [],
     plans: state.plans,
     tenants: state.tenants.filter((t) => canAccessTenant(ctx, t.id)),
     orders: state.orders.filter((o) => canAccessTenant(ctx, o.tenantId)),
@@ -78,8 +85,10 @@ export function createCloudApp(envInput: CloudEnv = {}, customStore?: CloudStore
   registry.register(telemetryModule)
   registry.register(servicesModule)
   registry.register(hostingModule)
+  registry.register(dnsEmailModule)
   registry.register(billingModule)
   registry.register(pluginsAndPortalModule)
+  registry.register(systemOpsModule)
 
   const loginAttempts = new Map<string, RateLimitEntry>()
 
