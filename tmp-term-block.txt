@@ -1,0 +1,142 @@
+    let TERM_CWD = '';
+    let TERM_HISTORY = [];
+    let TERM_HISTORY_INDEX = -1;
+
+    function termPromptPath() { return TERM_CWD ? '/' + TERM_CWD : '~'; }
+    function termSetCwd() {
+      var el = document.getElementById('term-cwd');
+      if (el) el.textContent = termPromptPath();
+      var mode = document.getElementById('term-mode-pill');
+      if (mode && STATE) mode.textContent = STATE.panelSettings.execMode;
+    }
+    function termAnsi(raw) {
+      var text = esc(raw == null ? '' : raw);
+      var marker = String.fromCharCode(27) + '[';
+      var out = '';
+      var idx = 0;
+      var open = false;
+      while (idx < text.length) {
+        var start = text.indexOf(marker, idx);
+        if (start === -1) { out += text.slice(idx); break; }
+        out += text.slice(idx, start);
+        var end = text.indexOf('m', start + marker.length);
+        if (end === -1) { out += text.slice(start); break; }
+        var codes = text.slice(start + marker.length, end).split(';').filter(Boolean);
+        if (!codes.length || codes.indexOf('0') !== -1) {
+          if (open) { out += '</span>'; open = false; }
+        } else {
+          if (open) { out += '</span>'; open = false; }
+          out += '<span class="' + codes.map(function (c) { return 'ansi-' + c; }).join(' ') + '">';
+          open = true;
+        }
+        idx = end + 1;
+      }
+      if (open) out += '</span>';
+      return out;
+    }
+    function termAppend(html) {
+      var out = document.getElementById('term-out');
+      if (!out) return;
+      out.insertAdjacentHTML('beforeend', html);
+      out.scrollTop = out.scrollHeight;
+    }
+    function termLine(cmd) {
+      var host = (STATE && STATE.panelSettings) ? STATE.panelSettings.hostname : 'node';
+      termAppend('<div class="term-cmdline"><span class="term-user">root@' + esc(host) + '</span>:<span class="term-dir">' + esc(termPromptPath()) + '</span>$ ' + esc(cmd) + '</div>');
+    }
+    function termClear() {
+      var out = document.getElementById('term-out');
+      if (out) out.innerHTML = '<span class="term-status">Console cleared.</span>';
+    }
+    function quickTerm(cmd) {
+      var input = document.getElementById('term-cmd');
+      input.value = cmd;
+      document.getElementById('form-terminal').dispatchEvent(new Event('submit'));
+    }
+    async function termRunCommand(raw) {
+      var cmd = String(raw || '').trim();
+      if (!cmd) return;
+      termLine(cmd);
+      TERM_HISTORY.push(cmd);
+      if (TERM_HISTORY.length > 120) TERM_HISTORY.shift();
+      TERM_HISTORY_INDEX = TERM_HISTORY.length;
+      if (cmd === 'clear') { termClear(); return; }
+      var cdMatch = cmd.match(/^cd([ ]+(.*))?$/);
+      if (cdMatch) {
+        var arg = (cdMatch[2] || '~').trim().replace(/^["']|["']$/g, '');
+        var target = arg;
+        if (arg === '~' || arg === '/') target = '';
+        else if (arg.charAt(0) === '/') target = arg.slice(1);
+        else target = TERM_CWD ? (TERM_CWD + '/' + arg) : arg;
+        var parts = [];
+        target.split('/').forEach(function (p) {
+          if (!p || p === '.') return;
+          if (p === '..') parts.pop();
+          else parts.push(p);
+        });
+        try {
+          var b = await api('/api/system/terminal/browse?path=' + encodeURIComponent(parts.join('/')));
+          if (b.kind !== 'dir') throw new Error('Not a directory: ' + arg);
+          TERM_CWD = b.path;
+          termSetCwd();
+        } catch (err) {
+          termAppend('<pre class="term-result" style="color:#f87171;">cd: ' + esc(err.message) + '</pre>');
+        }
+        return;
+      }
+      try {
+        var res = await api('/api/system/terminal', { method: 'POST', body: JSON.stringify({ command: cmd, cwd: TERM_CWD }) });
+        var separator = String.fromCharCode(10);
+        var output = (res.stdout || '') + (res.stderr ? (res.stdout ? separator : '') + res.stderr : '');
+        termAppend('<pre class="term-result">' + (output ? termAnsi(output) : '<span class="term-status">(no output)</span>') + '</pre>');
+        termAppend('<div class="term-status">exit ' + esc(res.exitCode) + ' · ' + esc(res.durationMs) + 'ms · ' + esc(res.mode) + '</div>');
+      } catch (err) {
+        termAppend('<pre class="term-result" style="color:#f87171;">' + esc(err.message) + '</pre>');
+      }
+    }
+    document.getElementById('form-terminal').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var input = document.getElementById('term-cmd');
+      var value = input.value;
+      input.value = '';
+      await termRunCommand(value);
+    });
+    document.getElementById('term-cmd').addEventListener('keydown', async function (e) {
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (TERM_HISTORY_INDEX > 0) TERM_HISTORY_INDEX--;
+        e.target.value = TERM_HISTORY[TERM_HISTORY_INDEX] || '';
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (TERM_HISTORY_INDEX < TERM_HISTORY.length - 1) TERM_HISTORY_INDEX++;
+        else TERM_HISTORY_INDEX = TERM_HISTORY.length;
+        e.target.value = TERM_HISTORY[TERM_HISTORY_INDEX] || '';
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        termClear();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        await termComplete();
+      }
+    });
+    async function termComplete() {
+      var input = document.getElementById('term-cmd');
+      var value = input.value;
+      if (!value.trim()) return;
+      var chunks = value.split(/[ ]+/);
+      var last = chunks[chunks.length - 1];
+      var slash = last.lastIndexOf('/');
+      var dirPart = slash >= 0 ? last.slice(0, slash) : '';
+      var prefix = (slash >= 0 ? last.slice(slash + 1) : last).toLowerCase();
+      var base = dirPart;
+      if (base.charAt(0) === '/') base = base.slice(1);
+      else base = TERM_CWD ? (TERM_CWD + '/' + base) : base;
+      try {
+        var r = await api('/api/system/terminal/browse?path=' + encodeURIComponent(base));
+        var match = (r.entries || []).find(function (ent) { return ent.name.toLowerCase().indexOf(prefix) === 0; });
+        if (!match) return;
+        chunks[chunks.length - 1] = (slash >= 0 ? last.slice(0, slash + 1) : '') + match.name + (match.kind === 'dir' ? '/' : '');
+        input.value = chunks.join(' ');
+      } catch (err) { /* best effort */ }
+    }
+    termSetCwd();

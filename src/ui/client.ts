@@ -1,4 +1,5 @@
-import type { CloudState } from './types'
+import type { CloudState } from '../types'
+import { CLOUD_FAVICON, CLOUD_LOGO_SVG } from './logo'
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -276,6 +277,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(state.panelSettings.panelName)} — Cloud Admin</title>
+  <link rel="icon" href="${CLOUD_FAVICON}" />
   <style>${SHARED_STYLES}</style>
 </head>
 <body>
@@ -1312,13 +1314,14 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(state.panelSettings.panelName)} — Client Area</title>
+  <link rel="icon" href="${CLOUD_FAVICON}" />
   <style>${SHARED_STYLES}</style>
 </head>
 <body>
   <div class="layout">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-badge">C</div>
+        <span class="brand-logo" style="width:36px;height:36px;">${CLOUD_LOGO_SVG}</span>
         <div>
           <div style="font-weight:700;">Client Cloud Panel</div>
           <div class="muted">${escapeHtml(state.panelSettings.panelName)}</div>

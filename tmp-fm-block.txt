@@ -2,7 +2,7 @@
     let FM_DIRTY = false;
 
     function fmJoin(base, name) {
-      return base ? (base.replace(/\/+$/, '') + '/' + name) : name;
+      return base ? (base.replace(/[/]+$/, '') + '/' + name) : name;
     }
     function fmSize(bytes) {
       if (bytes === null || bytes === undefined || isNaN(bytes)) return '-';
@@ -18,9 +18,9 @@
     function fmIcon(ent) {
       if (ent.kind === 'dir') return 'DIR';
       var n = String(ent.name || '').toLowerCase();
-      if (/\.(png|jpe?g|gif|webp|svg|ico)$/.test(n)) return 'IMG';
-      if (/\.(zip|tar|gz|tgz|rar|7z)$/.test(n)) return 'ZIP';
-      if (/\.(js|ts|mjs|cjs|jsx|tsx|php|py|go|rs|java|rb|sh|conf|ini|ya?ml|json)$/.test(n)) return 'CFG';
+      if (/[.](png|jpe?g|gif|webp|svg|ico)$/.test(n)) return 'IMG';
+      if (/[.](zip|tar|gz|tgz|rar|7z)$/.test(n)) return 'ZIP';
+      if (/[.](js|ts|mjs|cjs|jsx|tsx|php|py|go|rs|java|rb|sh|conf|ini|ya?ml|json)$/.test(n)) return 'CFG';
       return 'TXT';
     }
     function fmCrumbs() {
@@ -66,9 +66,9 @@
     }
     async function loadFiles(relPath) {
       if (typeof relPath === 'string') {
-        CURRENT_DIR = relPath.replace(/^\/+/, '');
+        CURRENT_DIR = relPath.replace(/^[/]+/, '');
       } else {
-        CURRENT_DIR = CURRENT_DIR.replace(/^\/+/, '');
+        CURRENT_DIR = CURRENT_DIR.replace(/^[/]+/, '');
       }
       document.getElementById('fm-crumb').textContent = '/' + CURRENT_DIR;
       fmCrumbs();
@@ -129,9 +129,9 @@
       var ta = document.getElementById('fm-editor');
       var gutter = document.getElementById('fm-gutter');
       if (!ta || !gutter) return;
-      var count = ta.value.split('\n').length;
+      var count = ta.value.split(String.fromCharCode(10)).length;
       var out = '';
-      for (var i = 1; i <= count; i++) out += i + '\n';
+      for (var i = 1; i <= count; i++) out += i + String.fromCharCode(10);
       gutter.textContent = out;
       document.getElementById('fm-editor-foot').textContent = count + ' lines · Ctrl+S saves · Tab inserts two spaces';
       FM_DIRTY = true;

@@ -26,7 +26,7 @@ import {
   renderResellerDashboardPage,
   renderSetupWizardPage,
   renderStatusPage
-} from './ui'
+} from './ui/index'
 
 interface RateLimitEntry {
   count: number

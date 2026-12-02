@@ -1,4 +1,5 @@
 import type { CloudState } from '../types'
+import { CLOUD_FAVICON, CLOUD_LOGO_SVG } from './logo'
 import { CLIENT_COMMON_JS, escapeHtml, SHARED_STYLES } from './shared'
 
 export function renderCloudLoginPage(state: CloudState): string {
@@ -13,6 +14,7 @@ export function renderCloudLoginPage(state: CloudState): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(panelTitle)} — Sign In</title>
+  <link rel="icon" href="${CLOUD_FAVICON}" />
   <style>
     ${SHARED_STYLES}
     body {
@@ -71,7 +73,7 @@ export function renderCloudLoginPage(state: CloudState): string {
       <div>
         <div class="row between" style="margin-bottom:20px;">
           <div class="row">
-            <div class="brand-badge">P</div>
+            <span class="brand-logo">${CLOUD_LOGO_SVG}</span>
             <div>
               <div style="font-weight:700;font-size:17px;">${escapeHtml(panelTitle)}</div>
               <div class="muted">v${escapeHtml(version)} · ${escapeHtml(state.panelSettings.hostname)}</div>
@@ -272,6 +274,7 @@ export function renderSetupWizardPage(state: CloudState, isAdmin: boolean): stri
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(state.panelSettings.panelName)} — Installation &amp; Edition Setup</title>
+  <link rel="icon" href="${CLOUD_FAVICON}" />
   <style>
     ${SHARED_STYLES}
     body {
@@ -292,7 +295,7 @@ export function renderSetupWizardPage(state: CloudState, isAdmin: boolean): stri
   <div class="setup-wrap">
     <div class="row between" style="margin-bottom:18px;">
       <div class="row">
-        <div class="brand-badge">P</div>
+        <span class="brand-logo">${CLOUD_LOGO_SVG}</span>
         <div>
           <h2 style="margin:0;">PhoeniXServ Cloud — Edition &amp; Server Setup</h2>
           <div class="muted">Pilih arsitektur panel sesuai kebutuhan deployment Anda</div>
@@ -414,6 +417,7 @@ export function renderStatusPage(state: CloudState): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(state.panelSettings.panelName)} — System Status &amp; Knowledge Base</title>
+  <link rel="icon" href="${CLOUD_FAVICON}" />
   <style>
     ${SHARED_STYLES}
     body { padding: 28px 18px; background: var(--bg); }
@@ -424,7 +428,7 @@ export function renderStatusPage(state: CloudState): string {
   <div class="wrap">
     <div class="row between">
       <div class="row">
-        <div class="brand-badge">P</div>
+        <span class="brand-logo">${CLOUD_LOGO_SVG}</span>
         <div>
           <h2 style="margin:0;">${escapeHtml(state.panelSettings.panelName)} — Status &amp; Knowledge Base</h2>
           <div class="muted">${escapeHtml(state.panelSettings.hostname)} · Edition: ${escapeHtml(state.panelSettings.panelMode)} · v${escapeHtml(state.panelSettings.panelVersion)}</div>

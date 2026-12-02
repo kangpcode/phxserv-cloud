@@ -40,7 +40,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
 
           ${isBusiness ? `
           <div class="nav-label" style="margin-top:8px;">Business &amp; WHMCS</div>
-          <button data-tab="billing"><span class="nav-left"><span>WHMCS Billing &amp; Clients</span></span><span class="pill warn" id="nav-inv-count">0</span></button>
+          <button data-tab="billing"><span class="nav-left"><span>WHMCS Billing & Clients</span></span><span class="pill warn" id="nav-inv-count">0</span></button>
           <button data-tab="resellers"><span class="nav-left"><span>Reseller Partners</span></span><span class="pill pro" id="nav-res-count">0</span></button>
           ` : ''}
 
