@@ -71,8 +71,8 @@ function existsSafe(p: string): boolean {
 
 export const hostingModule: CloudModule = {
   id: 'hosting',
-  name: 'cPanel Hosting Suite',
-  version: '1.0.0',
+  name: 'PhoeniXServ Web & Hosting Suite',
+  version: '1.1.0',
   description: 'Websites, virtual hosts, SSL certificates, databases, FTP, file manager, cron jobs, and firewall.',
   async handle(ctx) {
     // WEBSITES

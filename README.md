@@ -1,8 +1,42 @@
 # PhoeniXServ Cloud (`phxserv-cloud`)
 
-Monolith Modular Cloud Hosting Panel combining **cPanel + WHMCS + PhoeniXServ + aaPanel**, integrated with the PhoeniXServ Portal (`https://api-phxserv.pcode.my.id`).
+Monolith Modular Cloud Hosting Panel combining **cPanel + WHMCS + PhoeniXServ + aaPanel**, integrated with the PhoeniXServ Portal (`https://portal-phxserv.vercel.app`, fallback `https://api-phxserv.pcode.my.id`).
 
+> **Versioning**: phxserv-cloud is versioned independently from the desktop app. Current cloud version: **1.1.2** (desktop app is a separate line, currently 2.3.5).
+>
 > **Standalone Private Repository**: `phxserv-cloud` lives in its own independent Git repository and is excluded from the main `phoenixserv` desktop repository.
+
+## One-shot install (curl)
+
+Install (or update) the panel with a single command:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kangpcode/phxserv-cloud/main/scripts/install.sh | bash
+```
+
+Options (environment variables):
+
+```bash
+CLOUD_REPO=https://github.com/kangpcode/phxserv-cloud.git \
+CLOUD_BRANCH=main \
+CLOUD_DIR=/opt/phxserv-cloud \
+PORT=8888 \
+curl -fsSL https://raw.githubusercontent.com/kangpcode/phxserv-cloud/main/scripts/install.sh | bash
+```
+
+The installer installs Node.js >= 22 if needed, clones/updates the source, builds `dist/`, writes a default `.env`, and registers a `phxserv-cloud` systemd service when available.
+
+## Update
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kangpcode/phxserv-cloud/main/scripts/update.sh | bash
+```
+
+Or, inside an existing install directory:
+
+```bash
+bash scripts/update.sh
+```
 
 ## Architecture
 

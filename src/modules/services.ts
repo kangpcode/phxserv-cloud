@@ -6,7 +6,11 @@ import {
   readServiceLogLines
 } from '../core/executor'
 import { json, readBody, requireAdmin } from '../core/http'
-import { syncSoftwareCatalogFromPortal } from '../core/portalClient'
+import {
+  detectAndSyncSoftwareCatalog,
+  refreshServiceUpdateFlags,
+  syncSoftwareCatalogFromPortal
+} from '../core/portalClient'
 import type { CloudModule } from '../types'
 
 function defaultServiceConfig(app: string): string {
@@ -45,9 +49,45 @@ export const servicesModule: CloudModule = {
       const err = requireAdmin(ctx)
       if (err) return err
       const result = await syncSoftwareCatalogFromPortal(ctx.state)
-      ctx.audit('services.sync_portal', `${result.synced} modules`)
+      ctx.audit('services.sync_portal', `${result.synced} modules (+${result.autoAddedCount} new)`)
       await ctx.save()
       return json({ ...result, services: ctx.state.services })
+    }
+
+    if (ctx.pathname === '/api/services/detect-updates' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{ autoAdd?: boolean; includeUpstreamFallback?: boolean }>(ctx.request)
+      const result = await detectAndSyncSoftwareCatalog(ctx.state, {
+        autoAdd: body.autoAdd !== false,
+        includeUpstreamFallback: body.includeUpstreamFallback !== false
+      })
+      ctx.audit(
+        'services.detect_updates',
+        `+${result.autoAddedCount} added, ${result.upgradableServices.length} upgradable`
+      )
+      await ctx.save()
+      return json({ ...result, services: ctx.state.services })
+    }
+
+    if (ctx.pathname === '/api/services/upgrade-all' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const now = new Date().toISOString()
+      const upgraded: Array<{ id: string; app: string; from: string; to: string }> = []
+      for (const svc of ctx.state.services) {
+        refreshServiceUpdateFlags(svc)
+        if (svc.updateAvailable && svc.latestAvailableVersion) {
+          const prev = svc.installedVersion
+          svc.installedVersion = svc.latestAvailableVersion
+          svc.updatedAt = now
+          refreshServiceUpdateFlags(svc)
+          upgraded.push({ id: svc.id, app: svc.app, from: prev, to: svc.installedVersion })
+        }
+      }
+      ctx.audit('services.upgrade_all', `${upgraded.length} upgraded`)
+      await ctx.save()
+      return json({ ok: true, upgraded, services: ctx.state.services })
     }
 
     if (ctx.pathname === '/api/services/probe' && ctx.request.method === 'POST') {
@@ -116,7 +156,9 @@ export const servicesModule: CloudModule = {
       }
     }
 
-    const actionMatch = ctx.pathname.match(/^\/api\/services\/([^/]+)\/(start|stop|restart|install)$/)
+    const actionMatch = ctx.pathname.match(
+      /^\/api\/services\/([^/]+)\/(start|stop|restart|install|upgrade-latest)$/
+    )
     if (actionMatch && ctx.request.method === 'POST') {
       const err = requireAdmin(ctx)
       if (err) return err
@@ -153,6 +195,14 @@ export const servicesModule: CloudModule = {
         if (!body.version?.trim()) return json({ message: 'version is required' }, 400)
         svc.installedVersion = body.version.trim()
         svc.updatedAt = now
+        refreshServiceUpdateFlags(svc)
+      } else if (action === 'upgrade-latest') {
+        refreshServiceUpdateFlags(svc)
+        const targetVer = svc.latestAvailableVersion || svc.availableVersions[0]?.version
+        if (!targetVer) return json({ message: 'No available version to upgrade' }, 400)
+        svc.installedVersion = targetVer
+        svc.updatedAt = now
+        refreshServiceUpdateFlags(svc)
       }
 
       ctx.audit(`service.${action}`, `${svc.app}:${svc.installedVersion}`)

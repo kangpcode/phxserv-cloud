@@ -16,15 +16,17 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
     panelSettings: {
       panelName: 'PhoeniXServ Cloud',
       hostname: os.hostname() || 'cloud-node-01.phxserv.local',
-      panelVersion: '1.0.0',
+      panelVersion: '1.1.2',
       execMode,
       defaultWebServer: 'nginx',
       defaultPhpVersion: '8.3',
       wafEnabled: true,
-      fail2banEnabled: true
+      fail2banEnabled: true,
+      autoSyncCatalog: true,
+      autoAddNewVersions: true
     },
     portal: {
-      apiUrl: (env.PHOENIXSERV_API_URL || 'https://api-phxserv.pcode.my.id').replace(/\/+$/, ''),
+      apiUrl: (env.PHOENIXSERV_API_URL || 'https://portal-phxserv.vercel.app').replace(/\/+$/, ''),
       apiKey: env.PHOENIXSERV_API_KEY?.trim() || '',
       nodeUuid,
       licenseCode: env.CLOUD_LICENSE_KEY?.trim() || '',
@@ -65,7 +67,10 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
         displayName: 'Nginx Web Server',
         category: 'webserver',
         installedVersion: '1.27.4',
-        availableVersions: [{ version: '1.27.4', mVersion: '1.27', url: 'https://nginx.org/download/nginx-1.27.4.tar.gz' }],
+        availableVersions: [
+          { version: '1.27.4', mVersion: '1.27', url: 'https://nginx.org/download/nginx-1.27.4.tar.gz' },
+          { version: '1.26.3', mVersion: '1.26', url: 'https://nginx.org/download/nginx-1.26.3.tar.gz' }
+        ],
         port: 80,
         status: 'running',
         autoStart: true,
@@ -79,7 +84,10 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
         displayName: 'Caddy Server (Auto HTTPS)',
         category: 'webserver',
         installedVersion: '2.9.1',
-        availableVersions: [{ version: '2.9.1', mVersion: '2.9', url: 'https://github.com/caddyserver/caddy/releases/download/v2.9.1/caddy_2.9.1_linux_amd64.tar.gz' }],
+        availableVersions: [
+          { version: '2.9.1', mVersion: '2.9', url: 'https://github.com/caddyserver/caddy/releases/download/v2.9.1/caddy_2.9.1_linux_amd64.tar.gz' },
+          { version: '2.8.4', mVersion: '2.8', url: 'https://github.com/caddyserver/caddy/releases/download/v2.8.4/caddy_2.8.4_linux_amd64.tar.gz' }
+        ],
         port: 2019,
         status: 'stopped',
         autoStart: false,
@@ -92,8 +100,26 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
         displayName: 'Apache HTTPD',
         category: 'webserver',
         installedVersion: '2.4.63',
-        availableVersions: [{ version: '2.4.63', mVersion: '2.4', url: 'https://archive.apache.org/dist/httpd/httpd-2.4.63.tar.gz' }],
+        availableVersions: [
+          { version: '2.4.63', mVersion: '2.4', url: 'https://archive.apache.org/dist/httpd/httpd-2.4.63.tar.gz' },
+          { version: '2.4.62', mVersion: '2.4', url: 'https://archive.apache.org/dist/httpd/httpd-2.4.62.tar.gz' }
+        ],
         port: 8080,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
+        updatedAt: now
+      },
+      {
+        id: 'svc_frankenphp',
+        app: 'frankenphp',
+        displayName: 'FrankenPHP App Server',
+        category: 'webserver',
+        installedVersion: '1.4.4',
+        availableVersions: [
+          { version: '1.4.4', mVersion: '1.4', url: 'https://github.com/dunglas/frankenphp/releases/download/v1.4.4/frankenphp-linux-x86_64' }
+        ],
+        port: 8090,
         status: 'stopped',
         autoStart: false,
         memoryMb: 0,
@@ -102,13 +128,17 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
       {
         id: 'svc_php83',
         app: 'php',
-        displayName: 'PHP-FPM 8.3',
+        displayName: 'PHP-FPM Runtime',
         category: 'runtime',
         installedVersion: '8.3.17',
         availableVersions: [
           { version: '8.4.4', mVersion: '8.4', url: 'https://dl.static-php.dev/static-php-cli/bulk/php-8.4.4-fpm-linux-x86_64.tar.gz' },
-          { version: '8.3.17', mVersion: '8.3', url: 'https://dl.static-php.dev/static-php-cli/bulk/php-8.3.17-fpm-linux-x86_64.tar.gz' }
+          { version: '8.3.17', mVersion: '8.3', url: 'https://dl.static-php.dev/static-php-cli/bulk/php-8.3.17-fpm-linux-x86_64.tar.gz' },
+          { version: '8.2.27', mVersion: '8.2', url: 'https://dl.static-php.dev/static-php-cli/bulk/php-8.2.27-fpm-linux-x86_64.tar.gz' },
+          { version: '8.1.31', mVersion: '8.1', url: 'https://dl.static-php.dev/static-php-cli/bulk/php-8.1.31-fpm-linux-x86_64.tar.gz' }
         ],
+        latestAvailableVersion: '8.4.4',
+        updateAvailable: true,
         port: 9083,
         status: 'running',
         autoStart: true,
@@ -117,12 +147,62 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
         updatedAt: now
       },
       {
+        id: 'svc_nodejs',
+        app: 'nodejs',
+        displayName: 'Node.js LTS Runtime',
+        category: 'runtime',
+        installedVersion: '22.14.0',
+        availableVersions: [
+          { version: '22.14.0', mVersion: '22', url: 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz' },
+          { version: '20.18.3', mVersion: '20', url: 'https://nodejs.org/dist/v20.18.3/node-v20.18.3-linux-x64.tar.xz' }
+        ],
+        port: 3000,
+        status: 'running',
+        autoStart: true,
+        memoryMb: 64,
+        pid: 1410,
+        updatedAt: now
+      },
+      {
+        id: 'svc_python',
+        app: 'python',
+        displayName: 'Python WSGI/ASGI',
+        category: 'runtime',
+        installedVersion: '3.13.2',
+        availableVersions: [
+          { version: '3.13.2', mVersion: '3.13', url: 'https://www.python.org/ftp/python/3.13.2/Python-3.13.2.tgz' },
+          { version: '3.12.9', mVersion: '3.12', url: 'https://www.python.org/ftp/python/3.12.9/Python-3.12.9.tgz' }
+        ],
+        port: 8000,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
+        updatedAt: now
+      },
+      {
+        id: 'svc_golang',
+        app: 'golang',
+        displayName: 'Go Toolchain',
+        category: 'runtime',
+        installedVersion: '1.24.0',
+        availableVersions: [
+          { version: '1.24.0', mVersion: '1.24', url: 'https://go.dev/dl/go1.24.0.linux-amd64.tar.gz' }
+        ],
+        port: 0,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
+        updatedAt: now
+      },
+      {
         id: 'svc_mysql',
         app: 'mysql',
         displayName: 'MySQL Server',
         category: 'database',
         installedVersion: '8.4.4',
-        availableVersions: [{ version: '8.4.4', mVersion: '8.4', url: 'https://dev.mysql.com/get/Downloads/MySQL-8.4/mysql-8.4.4-linux-glibc2.28-x86_64.tar.xz' }],
+        availableVersions: [
+          { version: '8.4.4', mVersion: '8.4', url: 'https://dev.mysql.com/get/Downloads/MySQL-8.4/mysql-8.4.4-linux-glibc2.28-x86_64.tar.xz' }
+        ],
         port: 3306,
         status: 'running',
         autoStart: true,
@@ -131,17 +211,94 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
         updatedAt: now
       },
       {
+        id: 'svc_mariadb',
+        app: 'mariadb',
+        displayName: 'MariaDB Server',
+        category: 'database',
+        installedVersion: '11.4.5',
+        availableVersions: [
+          { version: '11.4.5', mVersion: '11.4', url: 'https://dlm.mariadb.com/4029916/MariaDB/mariadb-11.4.5/bintar-linux-systemd-x86_64/mariadb-11.4.5-linux-systemd-x86_64.tar.gz' }
+        ],
+        port: 3307,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
+        updatedAt: now
+      },
+      {
+        id: 'svc_postgresql',
+        app: 'postgresql',
+        displayName: 'PostgreSQL Server',
+        category: 'database',
+        installedVersion: '17.4',
+        availableVersions: [
+          { version: '17.4', mVersion: '17', url: 'https://ftp.postgresql.org/pub/source/v17.4/postgresql-17.4.tar.gz' }
+        ],
+        port: 5432,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
+        updatedAt: now
+      },
+      {
+        id: 'svc_mongodb',
+        app: 'mongodb',
+        displayName: 'MongoDB Server',
+        category: 'database',
+        installedVersion: '8.0.5',
+        availableVersions: [
+          { version: '8.0.5', mVersion: '8.0', url: 'https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-8.0.5.tgz' }
+        ],
+        port: 27017,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
+        updatedAt: now
+      },
+      {
         id: 'svc_redis',
         app: 'redis',
         displayName: 'Redis Cache',
         category: 'cache',
         installedVersion: '7.4.2',
-        availableVersions: [{ version: '7.4.2', mVersion: '7.4', url: 'https://github.com/redis/redis/archive/refs/tags/7.4.2.tar.gz' }],
+        availableVersions: [
+          { version: '7.4.2', mVersion: '7.4', url: 'https://github.com/redis/redis/archive/refs/tags/7.4.2.tar.gz' }
+        ],
         port: 6379,
         status: 'running',
         autoStart: true,
         memoryMb: 36,
         pid: 1611,
+        updatedAt: now
+      },
+      {
+        id: 'svc_composer',
+        app: 'composer',
+        displayName: 'Composer Dependency Manager',
+        category: 'tool',
+        installedVersion: '2.8.6',
+        availableVersions: [
+          { version: '2.8.6', mVersion: '2.8', url: 'https://getcomposer.org/download/2.8.6/composer.phar' }
+        ],
+        port: 0,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
+        updatedAt: now
+      },
+      {
+        id: 'svc_cloudflared',
+        app: 'cloudflare-tunnel',
+        displayName: 'Cloudflare Zero-Trust Tunnel',
+        category: 'tool',
+        installedVersion: '2025.2.1',
+        availableVersions: [
+          { version: '2025.2.1', mVersion: '2025.2', url: 'https://github.com/cloudflare/cloudflared/releases/download/2025.2.1/cloudflared-linux-amd64' }
+        ],
+        port: 0,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
         updatedAt: now
       }
     ],
@@ -413,6 +570,31 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
         installed: false,
         enabled: false,
         config: { bucket: '', endpoint: '' }
+      },
+      {
+        id: 'cp-uptime-probe',
+        slug: 'uptime-probe',
+        name: 'Realtime Uptime & Resource Probe',
+        category: 'monitoring',
+        version: '1.1.0',
+        tier: 'free',
+        description: 'HTTP/TCP health checks, service probes, and Portal telemetry heartbeat.',
+        installed: true,
+        enabled: true,
+        config: { intervalSec: 60, pingPortalOnCheck: true },
+        installedAt: now
+      },
+      {
+        id: 'cp-redis-commander',
+        slug: 'redis-commander',
+        name: 'Redis Insight Bridge',
+        category: 'database',
+        version: '1.8.0',
+        tier: 'free',
+        description: 'Inspect Redis keys, memory stats, and cache binding for cloud apps.',
+        installed: false,
+        enabled: false,
+        config: { host: '127.0.0.1', port: 6379 }
       }
     ],
     backups: [

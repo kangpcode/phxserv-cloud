@@ -321,10 +321,12 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         <div class="row">
           <span class="pill info" id="hdr-exec-mode">mode: ${escapeHtml(state.panelSettings.execMode)}</span>
           <span class="pill" id="hdr-portal-status">Portal: idle</span>
-          <button class="sm primary" id="btn-quick-sync">Sync Portal</button>
+          <button class="sm primary" id="btn-quick-sync">Auto-Sync &amp; Detect Updates</button>
           <button class="sm" id="btn-quick-hb">Heartbeat</button>
         </div>
       </div>
+
+      <div id="update-banner" class="card hidden" style="margin-bottom:16px;border-color:var(--warn);background:rgba(245,158,11,0.1);"></div>
 
       <!-- TAB: OVERVIEW -->
       <section class="tab-panel" id="tab-overview">
@@ -427,10 +429,15 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       <section class="tab-panel hidden" id="tab-services">
         <div class="card">
           <div class="row" style="justify-content:space-between;margin-bottom:12px;">
-            <h3 style="margin:0;">PhoeniXServ Runtimes & Services</h3>
+            <div>
+              <h3 style="margin:0;">PhoeniXServ Runtimes &amp; Services</h3>
+              <div class="muted">Auto-detects &amp; auto-adds latest software versions from Portal &amp; upstream feeds (older versions preserved)</div>
+            </div>
             <div class="row">
               <button class="sm" onclick="probeHostBinaries()">Probe Host Binaries</button>
-              <button class="sm primary" onclick="syncServices()">Sync Portal Catalog</button>
+              <button class="sm" onclick="detectServiceUpdates(false)">Detect Updates</button>
+              <button class="sm primary" onclick="detectServiceUpdates(true)">Auto-Add Latest</button>
+              <button class="sm success" onclick="upgradeAllServices()">Upgrade All Outdated</button>
             </div>
           </div>
           <div class="table-wrap">
@@ -680,6 +687,8 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
               <div class="row">
                 <label class="row"><input type="checkbox" id="set-waf" style="width:auto;" /> WAF Enabled</label>
                 <label class="row"><input type="checkbox" id="set-f2b" style="width:auto;" /> Fail2Ban Enabled</label>
+                <label class="row"><input type="checkbox" id="set-autosync" style="width:auto;" /> Auto-Sync Portal</label>
+                <label class="row"><input type="checkbox" id="set-autoadd" style="width:auto;" /> Auto-Add Latest Versions</label>
               </div>
               <button type="submit" class="primary">Save Panel Settings</button>
             </form>
@@ -747,7 +756,14 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     document.querySelectorAll('#admin-nav button').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
     document.getElementById('btn-logout').addEventListener('click', async () => { await api('/api/auth/logout', { method: 'POST' }); window.location.href = '/login'; });
     document.getElementById('btn-refresh-all').addEventListener('click', () => loadAll());
-    document.getElementById('btn-quick-sync').addEventListener('click', async () => { try { await syncServices(); await syncPlugins(); } catch (e) { toast(e.message); } });
+    document.getElementById('btn-quick-sync').addEventListener('click', async () => {
+      try {
+        toast('Running full Portal + Upstream auto-sync...');
+        const r = await api('/api/portal/auto-sync-all', { method: 'POST' });
+        await loadAll();
+        toast('Auto-sync complete: +' + (r.catalog ? r.catalog.autoAddedCount : 0) + ' new runtime versions');
+      } catch (e) { toast(e.message); }
+    });
     document.getElementById('btn-quick-hb').addEventListener('click', () => sendHeartbeat());
 
     async function loadAll() {
@@ -805,6 +821,22 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       licBadge.className = 'pill ' + (lic.valid ? 'ok' : 'warn');
       document.getElementById('hdr-portal-status').textContent = s.portal.lastSyncAt ? 'Portal synced' : 'Portal: local';
 
+      const upgradableSvcs = s.services.filter((svc) => svc.updateAvailable && svc.latestAvailableVersion);
+      const bannerEl = document.getElementById('update-banner');
+      if (s.panelSettings.panelUpdateAvailable || upgradableSvcs.length > 0) {
+        const msgs = [];
+        if (s.panelSettings.panelUpdateAvailable) {
+          msgs.push('<strong>Cloud Panel Update Available:</strong> v' + esc(s.panelSettings.panelVersion) + ' &rarr; v' + esc(s.panelSettings.latestPanelVersion || '') + (s.panelSettings.panelUpdateUrl ? ' (<a href="' + esc(s.panelSettings.panelUpdateUrl) + '" target="_blank">Download</a>)' : ''));
+        }
+        if (upgradableSvcs.length > 0) {
+          msgs.push('<strong>' + upgradableSvcs.length + ' Runtime Update(s) Ready:</strong> ' + upgradableSvcs.map((u) => esc(u.app + ' -> ' + u.latestAvailableVersion)).join(', '));
+        }
+        bannerEl.innerHTML = '<div class="row" style="justify-content:space-between;"><div>' + msgs.join(' &nbsp;|&nbsp; ') + '</div><div class="row"><button class="sm success" onclick="upgradeAllServices()">1-Click Upgrade Runtimes</button><button class="sm" onclick="switchTab(\\'services\\')">View</button></div></div>';
+        bannerEl.classList.remove('hidden');
+      } else {
+        bannerEl.classList.add('hidden');
+      }
+
       if (tel) {
         document.getElementById('telemetry-cards').innerHTML = [
           { title: 'CPU Cores / Load', val: tel.cpu.cores + ' vCPU · ' + tel.cpu.load1m.toFixed(2), pct: Math.min(100, Math.round(tel.cpu.load1m * 25)), sub: tel.platform },
@@ -860,10 +892,15 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
           const ver = typeof v === 'string' ? v : v.version;
           return '<option value="' + esc(ver) + '"' + (ver === svc.installedVersion ? ' selected' : '') + '>' + esc(ver) + '</option>';
         }).join('');
+        const upgBadge = svc.updateAvailable && svc.latestAvailableVersion
+          ? ' <span class="pill warn">Update: ' + esc(svc.latestAvailableVersion) + '</span>'
+          : '';
         return '<tr>' +
-          '<td><strong>' + esc(svc.displayName || svc.app) + '</strong><div class="muted">' + esc(svc.binaryPath ? ('bin: ' + svc.binaryPath) : svc.category) + '</div></td>' +
-          '<td>' + esc(svc.installedVersion) + (svc.detectedVersion ? '<div class="muted">' + esc(svc.detectedVersion) + '</div>' : '') + '</td>' +
-          '<td><div class="row"><select id="svc-ver-' + esc(svc.id) + '" style="width:105px;">' + opts + '</select><button class="sm" onclick="svcAction(\\'' + esc(svc.id) + '\\', \\'install\\')">Set</button></div></td>' +
+          '<td><strong>' + esc(svc.displayName || svc.app) + '</strong><div class="muted">' + esc(svc.binaryPath ? ('bin: ' + svc.binaryPath) : svc.category) + ' · ' + esc((svc.availableVersions || []).length) + ' ver</div></td>' +
+          '<td>' + esc(svc.installedVersion) + upgBadge + (svc.detectedVersion ? '<div class="muted">' + esc(svc.detectedVersion) + '</div>' : '') + '</td>' +
+          '<td><div class="row"><select id="svc-ver-' + esc(svc.id) + '" style="width:105px;">' + opts + '</select><button class="sm" onclick="svcAction(\\'' + esc(svc.id) + '\\', \\'install\\')">Set</button>' +
+          (svc.updateAvailable ? '<button class="sm primary" onclick="svcAction(\\'' + esc(svc.id) + '\\', \\'upgrade-latest\\')">Upgrade</button>' : '') +
+          '</div></td>' +
           '<td>:' + esc(svc.port || '-') + ' / ' + esc(svc.pid || '-') + '</td>' +
           '<td><span class="pill ' + (svc.status === 'running' ? 'ok' : 'warn') + '">' + esc(svc.status) + '</span></td>' +
           '<td class="row">' +
@@ -931,6 +968,8 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       document.getElementById('set-php').value = s.panelSettings.defaultPhpVersion;
       document.getElementById('set-waf').checked = Boolean(s.panelSettings.wafEnabled);
       document.getElementById('set-f2b').checked = Boolean(s.panelSettings.fail2banEnabled);
+      document.getElementById('set-autosync').checked = s.panelSettings.autoSyncCatalog !== false;
+      document.getElementById('set-autoadd').checked = s.panelSettings.autoAddNewVersions !== false;
     }
 
     document.getElementById('form-add-site').addEventListener('submit', async (e) => {
@@ -1034,7 +1073,18 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     });
     async function deleteMail(id) { await api('/api/email/accounts/' + encodeURIComponent(id), { method: 'DELETE' }); await loadAll(); }
 
-    async function syncServices() { const r = await api('/api/services/sync', { method: 'POST' }); toast(r.ok ? 'Services synced from Portal' : 'Synced offline'); await loadAll(); }
+    async function syncServices() { const r = await api('/api/services/sync', { method: 'POST' }); toast(r.ok ? ('Services synced: +' + (r.autoAddedCount || 0) + ' new') : 'Synced offline'); await loadAll(); }
+    async function detectServiceUpdates(autoAdd) {
+      toast(autoAdd ? 'Detecting & auto-adding latest runtime versions...' : 'Detecting runtime updates...');
+      const r = await api('/api/services/detect-updates', { method: 'POST', body: JSON.stringify({ autoAdd: Boolean(autoAdd) }) });
+      await loadAll();
+      toast(autoAdd ? ('Auto-added +' + (r.autoAddedCount || 0) + ' new versions (' + (r.upgradableServices || []).length + ' upgradable)') : ('Detected ' + (r.newVersions || []).length + ' new catalog versions'));
+    }
+    async function upgradeAllServices() {
+      const r = await api('/api/services/upgrade-all', { method: 'POST' });
+      await loadAll();
+      toast('Upgraded ' + (r.upgraded || []).length + ' runtimes to latest');
+    }
     async function probeHostBinaries() { const r = await api('/api/services/probe', { method: 'POST' }); toast('Probed ' + r.probed.filter((x) => x.found).length + ' binaries on host'); await loadAll(); }
     async function svcAction(id, action) {
       try {
@@ -1240,7 +1290,9 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
           defaultWebServer: document.getElementById('set-ws').value,
           defaultPhpVersion: document.getElementById('set-php').value,
           wafEnabled: document.getElementById('set-waf').checked,
-          fail2banEnabled: document.getElementById('set-f2b').checked
+          fail2banEnabled: document.getElementById('set-f2b').checked,
+          autoSyncCatalog: document.getElementById('set-autosync').checked,
+          autoAddNewVersions: document.getElementById('set-autoadd').checked
         })
       });
       toast('Panel settings updated');

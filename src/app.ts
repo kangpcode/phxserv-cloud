@@ -295,6 +295,12 @@ export function createCloudApp(envInput: CloudEnv = {}, customStore?: CloudStore
       if (typeof body.fail2banEnabled === 'boolean') {
         state.panelSettings.fail2banEnabled = body.fail2banEnabled
       }
+      if (typeof body.autoSyncCatalog === 'boolean') {
+        state.panelSettings.autoSyncCatalog = body.autoSyncCatalog
+      }
+      if (typeof body.autoAddNewVersions === 'boolean') {
+        state.panelSettings.autoAddNewVersions = body.autoAddNewVersions
+      }
       ctx.audit('settings.update', state.panelSettings.hostname)
       await store.save()
       return json(state.panelSettings)

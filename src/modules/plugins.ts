@@ -4,10 +4,14 @@ import { join } from 'node:path'
 import { randomId } from '../core/auth'
 import { json, readBody, requireAdmin } from '../core/http'
 import {
+  activateLicenseWithPortal,
+  autoSyncAllWithPortal,
   checkPanelUpdateWithPortal,
+  fetchPaymentInfoFromPortal,
   pingPortal,
   requestActivationFromPortal,
   sendNodeHeartbeatToPortal,
+  submitCloudPaymentRequest,
   syncPluginsFromPortal,
   verifyLicenseWithPortal
 } from '../core/portalClient'
@@ -22,12 +26,12 @@ interface BackupEnvelope {
 
 export const pluginsAndPortalModule: CloudModule = {
   id: 'plugins-portal',
-  name: 'aaPanel Plugins, Backups & Portal Sync',
-  version: '1.1.0',
+  name: 'PhoeniXServ Plugin Ecosystem, Backups & Portal Sync',
+  version: '1.2.0',
   description:
-    'Plugin marketplace with live execution & license gating, verified snapshot backup/restore, and Portal control.',
+    'Plugin ecosystem with live cross-module execution & license gating, verified snapshot backup/restore, and centralized Portal sync.',
   async handle(ctx) {
-    // PLUGINS (aaPanel style)
+    // PLUGINS ECOSYSTEM
     if (ctx.pathname === '/api/plugins' && ctx.request.method === 'GET') {
       const err = requireAdmin(ctx)
       if (err) return err
@@ -43,7 +47,7 @@ export const pluginsAndPortalModule: CloudModule = {
       const res = await syncPluginsFromPortal(ctx.state)
       ctx.audit('plugins.sync_portal', `status=${res.status}`)
       await ctx.save()
-      return json({ ok: res.ok, status: res.status, plugins: ctx.state.plugins })
+      return json({ ok: res.ok, status: res.status, added: res.added, updated: res.updated, plugins: ctx.state.plugins })
     }
 
     const pluginExecMatch = ctx.pathname.match(/^\/api\/plugins\/([^/]+)\/execute$/)
@@ -66,7 +70,22 @@ export const pluginsAndPortalModule: CloudModule = {
       const body = await readBody<{ action?: string; ip?: string; rateLimitRps?: number }>(ctx.request)
 
       if (plugin.slug === 'fail2ban-shield') {
+        ctx.state.panelSettings.fail2banEnabled = true
         const ip = body.ip?.trim()
+        if (body.action === 'unban' && ip) {
+          const before = ctx.state.firewallRules.length
+          ctx.state.firewallRules = ctx.state.firewallRules.filter(
+            (r) => !(r.action === 'deny' && r.source === ip)
+          )
+          ctx.audit('plugin.fail2ban_unban', ip)
+          await ctx.save()
+          return json({
+            ok: true,
+            plugin: plugin.slug,
+            unbannedIp: ip,
+            removedRules: before - ctx.state.firewallRules.length
+          })
+        }
         if (ip) {
           ctx.state.firewallRules.unshift({
             id: randomId('fw_', 6),
@@ -82,15 +101,17 @@ export const pluginsAndPortalModule: CloudModule = {
           await ctx.save()
           return json({ ok: true, plugin: plugin.slug, bannedIp: ip, totalRules: ctx.state.firewallRules.length })
         }
+        await ctx.save()
         return json({
           ok: true,
           plugin: plugin.slug,
           jails: ['sshd', 'phx-cloud-login', 'vsftpd'],
+          fail2banEnabled: ctx.state.panelSettings.fail2banEnabled,
           bannedRulesCount: ctx.state.firewallRules.filter((r) => r.action === 'deny').length
         })
       }
 
-      if (plugin.slug === 'nginx-waf') {
+      if (plugin.slug === 'nginx-waf' || plugin.slug === 'waf-shield-pro') {
         const rps = Number(body.rateLimitRps || plugin.config?.rateLimitRps || 50)
         plugin.config = { ...plugin.config, rateLimitRps: rps }
         ctx.state.panelSettings.wafEnabled = true
@@ -101,18 +122,33 @@ export const pluginsAndPortalModule: CloudModule = {
           `limit_req_zone $binary_remote_addr zone=phx_waf:10m rate=${rps}r/s;\n`,
           'utf8'
         )
+        const protectedSites = ctx.state.sites
+          .filter((s) => s.webServer === 'nginx' || s.webServer === 'caddy')
+          .map((s) => s.domain)
         ctx.audit('plugin.nginx_waf_apply', `${rps}r/s`)
         await ctx.save()
-        return json({ ok: true, plugin: plugin.slug, wafEnabled: true, rateLimitRps: rps })
+        return json({
+          ok: true,
+          plugin: plugin.slug,
+          wafEnabled: true,
+          rateLimitRps: rps,
+          protectedSites
+        })
       }
 
       if (plugin.slug === 'uptime-probe') {
         const siteChecks = ctx.state.sites.map((s) => ({
           domain: s.domain,
           status: s.status,
-          sslValid: s.sslEnabled
+          sslValid: s.sslEnabled,
+          webServer: s.webServer
         }))
         const runningServices = ctx.state.services.filter((s) => s.status === 'running').length
+        let portalHeartbeatOk: boolean | undefined
+        if (plugin.config?.pingPortalOnCheck) {
+          const hb = await sendNodeHeartbeatToPortal(ctx.state)
+          portalHeartbeatOk = hb.ok
+        }
         ctx.audit('plugin.uptime_probe', `${siteChecks.length} sites`)
         await ctx.save()
         return json({
@@ -120,7 +156,45 @@ export const pluginsAndPortalModule: CloudModule = {
           plugin: plugin.slug,
           checkedAt: new Date().toISOString(),
           runningServices,
+          totalServices: ctx.state.services.length,
+          portalHeartbeatOk,
           sites: siteChecks
+        })
+      }
+
+      if (plugin.category === 'database' || plugin.slug === 'phpmyadmin' || plugin.slug === 'redis-commander') {
+        const dbServices = ctx.state.services
+          .filter((s) => s.category === 'database')
+          .map((s) => ({ app: s.app, status: s.status, port: s.port, version: s.installedVersion }))
+        ctx.audit('plugin.db_inspect', plugin.slug)
+        await ctx.save()
+        return json({
+          ok: true,
+          plugin: plugin.slug,
+          databasesCount: ctx.state.databases.length,
+          engines: dbServices,
+          config: plugin.config
+        })
+      }
+
+      if (plugin.category === 'backup' || plugin.slug === 's3-backup') {
+        const verified = ctx.state.backups.map((b) => {
+          const filePath = b.fileName ? join(ctx.workspaceRoot, 'backups', b.fileName) : ''
+          const existsOnDisk = Boolean(filePath && existsSync(filePath))
+          const checksumValid =
+            existsOnDisk && b.sha256
+              ? createHash('sha256').update(readFileSync(filePath, 'utf8')).digest('hex') === b.sha256
+              : null
+          return { id: b.id, label: b.label, scope: b.scope, existsOnDisk, checksumValid }
+        })
+        ctx.audit('plugin.backup_verify', `${verified.length} snapshots`)
+        await ctx.save()
+        return json({
+          ok: true,
+          plugin: plugin.slug,
+          bucketConfigured: Boolean(plugin.config?.bucket),
+          snapshotsChecked: verified.length,
+          snapshots: verified
         })
       }
 
@@ -129,7 +203,10 @@ export const pluginsAndPortalModule: CloudModule = {
       return json({
         ok: true,
         plugin: plugin.slug,
+        category: plugin.category,
         status: 'active',
+        connectedSites: ctx.state.sites.length,
+        connectedServices: ctx.state.services.filter((s) => s.status === 'running').length,
         config: plugin.config,
         summary: `${plugin.name} operational`
       })
@@ -345,6 +422,41 @@ export const pluginsAndPortalModule: CloudModule = {
       return json({ ...res, portal: ctx.state.portal })
     }
 
+    if (ctx.pathname === '/api/portal/license/activate' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{ licenseCode?: string }>(ctx.request)
+      const res = await activateLicenseWithPortal(ctx.state, body.licenseCode)
+      ctx.audit('portal.license_activate', `${ctx.state.portal.entitlement.plan}:${ctx.state.portal.entitlement.valid}`)
+      await ctx.save()
+      return json({ ...res, portal: ctx.state.portal })
+    }
+
+    if (ctx.pathname === '/api/portal/payment-info' && ctx.request.method === 'GET') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const res = await fetchPaymentInfoFromPortal(ctx.state)
+      return json(res)
+    }
+
+    if (ctx.pathname === '/api/portal/payment-request' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{
+        plan?: string
+        method?: string
+        account_id?: string
+        amount?: string
+        sender_name?: string
+        proof_url?: string
+        note?: string
+      }>(ctx.request)
+      const res = await submitCloudPaymentRequest(ctx.state, body)
+      ctx.audit('portal.payment_request', body.plan || 'pro')
+      await ctx.save()
+      return json(res, res.ok ? 201 : res.status || 400)
+    }
+
     if (ctx.pathname === '/api/portal/license/request' && ctx.request.method === 'POST') {
       const err = requireAdmin(ctx)
       if (err) return err
@@ -355,6 +467,54 @@ export const pluginsAndPortalModule: CloudModule = {
       )
       ctx.audit('portal.license_request', ctx.state.portal.nodeUuid)
       return json(res)
+    }
+
+    if (ctx.pathname === '/api/system/interconnect' && ctx.request.method === 'GET') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const s = ctx.state
+      return json({
+        nodeUuid: s.portal.nodeUuid,
+        portal: {
+          apiUrl: s.portal.apiUrl,
+          lastSyncAt: s.portal.lastSyncAt || null,
+          lastHeartbeatAt: s.portal.lastHeartbeatAt || null,
+          entitlement: s.portal.entitlement
+        },
+        services: {
+          running: s.services.filter((x) => x.status === 'running').length,
+          total: s.services.length,
+          upgradable: s.services.filter((x) => x.updateAvailable).length
+        },
+        hosting: {
+          sites: s.sites.length,
+          sslSites: s.sites.filter((x) => x.sslEnabled).length,
+          dnsZones: s.dnsZones.length,
+          databases: s.databases.length,
+          tenants: s.tenants.length,
+          unpaidInvoices: s.invoices.filter((i) => i.status !== 'paid').length
+        },
+        security: {
+          wafEnabled: Boolean(s.panelSettings.wafEnabled),
+          fail2banEnabled: Boolean(s.panelSettings.fail2banEnabled),
+          denyRules: s.firewallRules.filter((r) => r.action === 'deny').length,
+          totalRules: s.firewallRules.length,
+          backupsCount: s.backups.length
+        },
+        plugins: {
+          total: s.plugins.length,
+          installed: s.plugins.filter((p) => p.installed).length,
+          enabled: s.plugins.filter((p) => p.enabled).length,
+          items: s.plugins.map((p) => ({
+            slug: p.slug,
+            name: p.name,
+            category: p.category,
+            tier: p.tier,
+            installed: p.installed,
+            enabled: p.enabled
+          }))
+        }
+      })
     }
 
     if (ctx.pathname === '/api/portal/heartbeat' && ctx.request.method === 'POST') {
@@ -368,7 +528,18 @@ export const pluginsAndPortalModule: CloudModule = {
     if (ctx.pathname === '/api/portal/check-update' && ctx.request.method === 'POST') {
       const err = requireAdmin(ctx)
       if (err) return err
-      return json(await checkPanelUpdateWithPortal(ctx.state))
+      const res = await checkPanelUpdateWithPortal(ctx.state)
+      await ctx.save()
+      return json({ ...res, panelSettings: ctx.state.panelSettings })
+    }
+
+    if (ctx.pathname === '/api/portal/auto-sync-all' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const summary = await autoSyncAllWithPortal(ctx.state)
+      ctx.audit('portal.auto_sync_all', `+${summary.catalog.autoAddedCount} runtime versions`)
+      await ctx.save()
+      return json(summary)
     }
 
     return null

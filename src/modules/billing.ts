@@ -64,7 +64,7 @@ function provisionForInvoice(
         mkdirSync(siteDir, { recursive: true })
         writeFileSync(
           join(siteDir, 'index.html'),
-          `<!doctype html><html><body style="font-family:sans-serif;padding:40px"><h1>${site.domain}</h1><p>Auto-provisioned via WHMCS Billing.</p></body></html>`,
+          `<!doctype html><html><body style="font-family:sans-serif;background:#090e1a;color:#e2e8f0;padding:40px"><h1>${site.domain}</h1><p>Auto-provisioned via PhoeniXServ Cloud Billing.</p></body></html>`,
           'utf8'
         )
         const vhostDir = join(ctx.workspaceRoot, 'vhosts', site.webServer)
@@ -80,8 +80,8 @@ function provisionForInvoice(
 
 export const billingModule: CloudModule = {
   id: 'billing',
-  name: 'WHMCS Billing & Multi-Tenant',
-  version: '1.0.0',
+  name: 'PhoeniXServ Billing & Multi-Tenant',
+  version: '1.1.0',
   description: 'Hosting plans, multi-tenant clients, automated order provisioning, invoices, and support tickets.',
   async handle(ctx) {
     // HOSTING PLANS (readable by all signed-in users, editable by admin)

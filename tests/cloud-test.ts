@@ -476,6 +476,98 @@ async function runTests() {
     })
     assert.equal(recalcRes.status, 200)
 
+    // 13. Auto-detect & Auto-add latest runtime versions + Panel update notification + 1-click runtime upgrade
+    const origFetch2 = globalThis.fetch
+    try {
+      globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+        const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (urlStr.endsWith('/api/cloud/check_update')) {
+          return new Response(
+            JSON.stringify({
+              code: 200,
+              data: {
+                version: '1.1.3',
+                updateAvailable: true,
+                releaseUrl: 'https://github.com/kangpcode/phoenixserv/releases/tag/phxserv-cloud-v1.1.3'
+              }
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        if (urlStr.endsWith('/api/version/fetch')) {
+          const reqBody = init?.body ? JSON.parse(String(init.body)) : {}
+          if (reqBody.app === 'php') {
+            return new Response(
+              JSON.stringify({
+                code: 200,
+                data: [
+                  {
+                    version: '8.4.99',
+                    mVersion: '8.4',
+                    url: 'https://dl.static-php.dev/static-php-cli/bulk/php-8.4.99-fpm-linux-x86_64.tar.gz'
+                  }
+                ]
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } }
+            )
+          }
+          return new Response(JSON.stringify({ code: 200, data: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })
+        }
+        if (urlStr.endsWith('/api/cloud/plugins')) {
+          return new Response(JSON.stringify({ code: 200, data: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })
+        }
+        if (
+          urlStr.endsWith('/api/cloud/license/verify') ||
+          urlStr.endsWith('/api/cloud/heartbeat')
+        ) {
+          return new Response(JSON.stringify({ code: 200, data: { valid: true, plan: 'pro', proPluginsEnabled: true } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })
+        }
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      }
+
+      const autoSyncRes = await callApp(app, '/api/portal/auto-sync-all', {
+        method: 'POST',
+        headers: { cookie: adminCookie }
+      })
+      assert.equal(autoSyncRes.status, 200)
+      const autoSyncJson = (await autoSyncRes.json()) as {
+        panelUpdate: { updateAvailable: boolean; latestVersion: string }
+        catalog: { autoAddedCount: number }
+      }
+      assert.equal(autoSyncJson.panelUpdate.updateAvailable, true)
+      assert.equal(autoSyncJson.panelUpdate.latestVersion, '1.1.3')
+      assert.ok(autoSyncJson.catalog.autoAddedCount >= 1)
+
+      const upgPhp = await callApp(app, '/api/services/svc_php83/upgrade-latest', {
+        method: 'POST',
+        headers: { cookie: adminCookie }
+      })
+      assert.equal(upgPhp.status, 200)
+      const upgPhpJson = (await upgPhp.json()) as {
+        installedVersion: string
+        updateAvailable: boolean
+        availableVersions: Array<{ version: string }>
+      }
+      assert.equal(upgPhpJson.installedVersion, '8.4.99')
+      assert.equal(upgPhpJson.updateAvailable, false)
+      // Older versions preserved!
+      assert.ok(upgPhpJson.availableVersions.some((v) => v.version === '8.3.17'))
+    } finally {
+      globalThis.fetch = origFetch2
+    }
+
     const expRes = await callApp(app, '/api/export', { headers: { cookie: adminCookie } })
     assert.equal(expRes.status, 200)
 

@@ -44,6 +44,8 @@ export interface ManagedServiceItem {
   binaryPath?: string
   detectedVersion?: string
   systemdUnit?: string
+  latestAvailableVersion?: string
+  updateAvailable?: boolean
   updatedAt: string
 }
 
@@ -279,6 +281,12 @@ export interface CloudState {
     defaultPhpVersion: string
     wafEnabled: boolean
     fail2banEnabled: boolean
+    autoSyncCatalog?: boolean
+    autoAddNewVersions?: boolean
+    latestPanelVersion?: string
+    panelUpdateAvailable?: boolean
+    panelUpdateUrl?: string
+    lastAutoCheckAt?: string
   }
   portal: PortalIntegrationConfig
   users: CloudUser[]

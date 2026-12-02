@@ -11,10 +11,10 @@ services:
       CLOUD_ADMIN_USER: "${CLOUD_ADMIN_USER:-rootadmin}"
       CLOUD_ADMIN_PASS: "${CLOUD_ADMIN_PASS:-phxcloud123}"
       CLOUD_SESSION_SECRET: "${CLOUD_SESSION_SECRET:-change-me-in-production}"
-      CLOUD_EXEC_MODE: "${CLOUD_EXEC_MODE:-simulation}"
+      CLOUD_EXEC_MODE: "${CLOUD_EXEC_MODE:-dry-run}"
       CLOUD_DATA_FILE: "/app/data/phxserv-cloud-state.json"
       CLOUD_WORKSPACE_ROOT: "/app/sandbox"
-      PHOENIXSERV_API_URL: "${PHOENIXSERV_API_URL:-https://api-phxserv.pcode.my.id}"
+      PHOENIXSERV_API_URL: "${PHOENIXSERV_API_URL:-https://portal-phxserv.vercel.app}"
       PHOENIXSERV_API_KEY: "${PHOENIXSERV_API_KEY:-}"
       CLOUD_LICENSE_KEY: "${CLOUD_LICENSE_KEY:-}"
     volumes:

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createCloudApp } from './app'
+import { autoSyncAllWithPortal } from './core/portalClient'
 
 const port = Number(process.env.PORT || 8888)
 const host = process.env.HOST || '0.0.0.0'
@@ -80,3 +81,19 @@ server.listen(port, host, () => {
     `PhoeniXServ Cloud Panel listening on http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`
   )
 })
+
+const autoSyncTimer = setInterval(
+  async () => {
+    try {
+      const st = app.store.load()
+      if (st.panelSettings.autoSyncCatalog !== false) {
+        await autoSyncAllWithPortal(st)
+        await app.store.save()
+      }
+    } catch {
+      // background sync failure ignored
+    }
+  },
+  6 * 60 * 60 * 1000
+)
+autoSyncTimer.unref()
