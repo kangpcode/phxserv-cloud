@@ -315,7 +315,6 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
               <button class="sm" onclick="fmMkdir()">+ Folder</button>
               <button class="sm success" onclick="fmNewFile()">+ File</button>
               <label class="sm" style="cursor:pointer; padding:6px 10px; border:1px solid var(--line); border-radius:6px;">Upload <input type="file" id="fm-upload" multiple hidden onchange="fmUpload(this)" /></label>
-              <button class="sm" onclick="fmZip()">Zip</button>
             </div>
             <div id="fm-breadcrumbs" class="row" style="margin-bottom:8px; gap:4px; flex-wrap:wrap;"></div>
             <div class="table-wrap" style="max-height:320px;overflow:auto;">
