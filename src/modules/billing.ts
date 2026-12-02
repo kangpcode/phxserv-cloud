@@ -1,0 +1,363 @@
+import { hashPassword, randomId } from '../core/auth'
+import { canAccessTenant, json, readBody, requireAdmin, requireAuth } from '../core/http'
+import type { CloudModule, HostingPlan, TenantClient, WebsiteSite } from '../types'
+
+function provisionForInvoice(
+  ctx: Parameters<CloudModule['handle']>[0],
+  invoiceId: string,
+  paymentMethod = 'Manual / Gateway'
+) {
+  const inv = ctx.state.invoices.find((i) => i.id === invoiceId)
+  if (!inv) return null
+  const now = new Date().toISOString()
+  inv.status = 'paid'
+  inv.paidAt = now
+  inv.paymentMethod = paymentMethod
+
+  let provisionedSite: WebsiteSite | null = null
+  if (inv.orderId) {
+    const order = ctx.state.orders.find((o) => o.id === inv.orderId)
+    if (order && order.status !== 'active') {
+      order.status = 'active'
+      const tenant = ctx.state.tenants.find((t) => t.id === order.tenantId)
+      if (tenant) {
+        tenant.status = 'active'
+        tenant.planId = order.planId
+        tenant.updatedAt = now
+      }
+      if (order.domain && !ctx.state.sites.some((s) => s.domain === order.domain)) {
+        const site: WebsiteSite = {
+          id: randomId('site_', 6),
+          tenantId: order.tenantId,
+          domain: order.domain,
+          aliases: [],
+          webServer: ctx.state.panelSettings.defaultWebServer,
+          phpVersion: ctx.state.panelSettings.defaultPhpVersion,
+          runtimeType: 'php',
+          docRoot: `${order.tenantId}/${order.domain}/public`,
+          sslEnabled: true,
+          forceHttps: true,
+          sslIssuer: 'letsencrypt',
+          sslExpiresAt: new Date(Date.now() + 90 * 86400000).toISOString(),
+          status: 'active',
+          createdAt: now,
+          updatedAt: now
+        }
+        ctx.state.sites.unshift(site)
+        provisionedSite = site
+      }
+    }
+  }
+  return { invoice: inv, provisionedSite }
+}
+
+export const billingModule: CloudModule = {
+  id: 'billing',
+  name: 'WHMCS Billing & Multi-Tenant',
+  version: '1.0.0',
+  description: 'Hosting plans, multi-tenant clients, automated order provisioning, invoices, and support tickets.',
+  async handle(ctx) {
+    // HOSTING PLANS (readable by all signed-in users, editable by admin)
+    if (ctx.pathname === '/api/billing/plans' && ctx.request.method === 'GET') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      return json(ctx.state.plans)
+    }
+
+    if (ctx.pathname === '/api/billing/plans' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<Partial<HostingPlan>>(ctx.request)
+      if (!body.name?.trim()) return json({ message: 'Plan name required' }, 400)
+      const plan: HostingPlan = {
+        id: randomId('plan_', 6),
+        name: body.name.trim(),
+        slug: (body.slug || body.name).trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-'),
+        priceMonthly: Number(body.priceMonthly ?? 10),
+        currency: body.currency || 'USD',
+        diskQuotaMb: Number(body.diskQuotaMb ?? 10240),
+        bandwidthGb: Number(body.bandwidthGb ?? 1000),
+        maxSites: Number(body.maxSites ?? 5),
+        maxDatabases: Number(body.maxDatabases ?? 5),
+        maxFtp: Number(body.maxFtp ?? 5),
+        allowSsl: body.allowSsl !== false,
+        allowCron: body.allowCron !== false,
+        active: true
+      }
+      ctx.state.plans.push(plan)
+      ctx.audit('plan.create', plan.name)
+      await ctx.save()
+      return json(plan, 201)
+    }
+
+    // TENANTS / CLIENTS
+    if (ctx.pathname === '/api/billing/tenants' && ctx.request.method === 'GET') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      return json(ctx.state.tenants.filter((t) => canAccessTenant(ctx, t.id)))
+    }
+
+    if (ctx.pathname === '/api/billing/tenants' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{
+        name?: string
+        email?: string
+        company?: string
+        username?: string
+        password?: string
+        planId?: string
+      }>(ctx.request)
+      if (!body.name?.trim() || !body.email?.trim() || !body.username?.trim()) {
+        return json({ message: 'name, email, username required' }, 400)
+      }
+      const maxTenants = ctx.state.portal.entitlement.maxTenants
+      if (maxTenants > 0 && ctx.state.tenants.length >= maxTenants) {
+        return json({ message: `Cloud license limit reached (max ${maxTenants} tenants)` }, 403)
+      }
+      if (ctx.state.users.some((u) => u.username === body.username?.trim())) {
+        return json({ message: 'Username already taken' }, 409)
+      }
+
+      const now = new Date().toISOString()
+      const tenantId = randomId('ten_', 6)
+      const userId = randomId('usr_', 6)
+      ctx.state.users.push({
+        id: userId,
+        username: body.username.trim(),
+        email: body.email.trim(),
+        passwordHash: hashPassword(body.password || 'client123'),
+        role: 'client',
+        tenantId,
+        active: true,
+        createdAt: now
+      })
+      const tenant: TenantClient = {
+        id: tenantId,
+        name: body.name.trim(),
+        email: body.email.trim(),
+        company: body.company?.trim(),
+        planId: body.planId || ctx.state.plans[0]?.id || 'plan_starter',
+        userId,
+        status: 'active',
+        diskUsedMb: 0,
+        bandwidthUsedGb: 0,
+        createdAt: now,
+        updatedAt: now
+      }
+      ctx.state.tenants.unshift(tenant)
+      ctx.audit('tenant.create', `${tenant.name} (${body.username})`)
+      await ctx.save()
+      return json(tenant, 201)
+    }
+
+    const tenantStatusMatch = ctx.pathname.match(/^\/api\/billing\/tenants\/([^/]+)\/(suspend|unsuspend)$/)
+    if (tenantStatusMatch && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const id = decodeURIComponent(tenantStatusMatch[1])
+      const action = tenantStatusMatch[2]
+      const tenant = ctx.state.tenants.find((t) => t.id === id)
+      if (!tenant) return json({ message: 'Tenant not found' }, 404)
+      tenant.status = action === 'suspend' ? 'suspended' : 'active'
+      tenant.updatedAt = new Date().toISOString()
+      for (const site of ctx.state.sites) {
+        if (site.tenantId === tenant.id) {
+          site.status = tenant.status
+        }
+      }
+      ctx.audit(`tenant.${action}`, tenant.name)
+      await ctx.save()
+      return json(tenant)
+    }
+
+    // ORDERS -> AUTO GENERATE INVOICE
+    if (ctx.pathname === '/api/billing/orders' && ctx.request.method === 'GET') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      return json(ctx.state.orders.filter((o) => canAccessTenant(ctx, o.tenantId)))
+    }
+
+    if (ctx.pathname === '/api/billing/orders' && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const body = await readBody<{
+        tenantId?: string
+        planId?: string
+        domain?: string
+        billingCycle?: 'monthly' | 'yearly'
+      }>(ctx.request)
+      const tenantId =
+        ctx.session!.role === 'admin'
+          ? body.tenantId?.trim() || ctx.state.tenants[0]?.id
+          : ctx.session!.tenantId
+      if (!tenantId) return json({ message: 'Tenant not found' }, 400)
+      const plan = ctx.state.plans.find((p) => p.id === body.planId)
+      if (!plan) return json({ message: 'Hosting plan not found' }, 404)
+      const domain = body.domain?.trim().toLowerCase()
+      if (!domain || !domain.includes('.')) return json({ message: 'Valid domain required' }, 400)
+
+      const now = new Date().toISOString()
+      const cycle = body.billingCycle === 'yearly' ? 'yearly' : 'monthly'
+      const amount = cycle === 'yearly' ? plan.priceMonthly * 10 : plan.priceMonthly
+      const orderId = randomId('ord_', 6)
+      const invoiceId = randomId('inv_', 6)
+      const invNumber = `INV-2026-${String(ctx.state.invoices.length + 1).padStart(4, '0')}`
+
+      const invoice = {
+        id: invoiceId,
+        number: invNumber,
+        tenantId,
+        orderId,
+        description: `${plan.name} Hosting — ${domain} (${cycle})`,
+        amount,
+        tax: 0,
+        total: amount,
+        currency: plan.currency,
+        status: 'unpaid' as const,
+        dueDate: new Date(Date.now() + 7 * 86400000).toISOString(),
+        createdAt: now
+      }
+      const order = {
+        id: orderId,
+        tenantId,
+        planId: plan.id,
+        domain,
+        billingCycle: cycle as 'monthly' | 'yearly',
+        amount,
+        currency: plan.currency,
+        status: 'pending' as const,
+        invoiceId,
+        createdAt: now
+      }
+      ctx.state.invoices.unshift(invoice)
+      ctx.state.orders.unshift(order)
+      ctx.audit('order.create', `${domain} (${invNumber})`)
+      await ctx.save()
+      return json({ order, invoice }, 201)
+    }
+
+    // INVOICES & AUTO-PROVISIONING PAYMENT
+    if (ctx.pathname === '/api/billing/invoices' && ctx.request.method === 'GET') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      return json(ctx.state.invoices.filter((i) => canAccessTenant(ctx, i.tenantId)))
+    }
+
+    const payMatch = ctx.pathname.match(/^\/api\/billing\/invoices\/([^/]+)\/pay$/)
+    if (payMatch && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(payMatch[1])
+      const existing = ctx.state.invoices.find((i) => i.id === id)
+      if (!existing) return json({ message: 'Invoice not found' }, 404)
+      if (!canAccessTenant(ctx, existing.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const body = await readBody<{ paymentMethod?: string }>(ctx.request)
+      const updated = provisionForInvoice(ctx, id, body.paymentMethod || 'Portal Instant Pay')
+      ctx.audit('invoice.paid_and_provisioned', existing.number)
+      await ctx.save()
+      return json(updated)
+    }
+
+    if (ctx.pathname === '/api/billing/run-lifecycle' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const nowMs = Date.now()
+      let suspended = 0
+      for (const inv of ctx.state.invoices) {
+        if (inv.status === 'unpaid' && new Date(inv.dueDate).getTime() < nowMs) {
+          inv.status = 'overdue'
+          const tenant = ctx.state.tenants.find((t) => t.id === inv.tenantId)
+          if (tenant && tenant.status === 'active') {
+            tenant.status = 'suspended'
+            suspended++
+            for (const s of ctx.state.sites) {
+              if (s.tenantId === tenant.id) s.status = 'suspended'
+            }
+          }
+        }
+      }
+      ctx.audit('billing.lifecycle_run', `${suspended} suspended`)
+      await ctx.save()
+      return json({ ok: true, suspended })
+    }
+
+    // SUPPORT TICKETS
+    if (ctx.pathname === '/api/billing/tickets' && ctx.request.method === 'GET') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      return json(ctx.state.tickets.filter((t) => canAccessTenant(ctx, t.tenantId)))
+    }
+
+    if (ctx.pathname === '/api/billing/tickets' && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const body = await readBody<{
+        tenantId?: string
+        subject?: string
+        department?: 'Technical' | 'Billing' | 'Sales'
+        priority?: 'low' | 'medium' | 'high'
+        message?: string
+      }>(ctx.request)
+      if (!body.subject?.trim() || !body.message?.trim()) {
+        return json({ message: 'Subject and message required' }, 400)
+      }
+      const tenantId =
+        ctx.session!.role === 'admin'
+          ? body.tenantId?.trim() || ctx.state.tenants[0]?.id || 'ten_demo'
+          : ctx.session!.tenantId || 'ten_demo'
+      const now = new Date().toISOString()
+      const ticket = {
+        id: randomId('tkt_', 6),
+        tenantId,
+        subject: body.subject.trim(),
+        department: body.department || 'Technical',
+        priority: body.priority || 'medium',
+        status: 'open' as const,
+        messages: [
+          {
+            sender: ctx.session!.username,
+            role: ctx.session!.role,
+            body: body.message.trim(),
+            createdAt: now
+          }
+        ],
+        createdAt: now,
+        updatedAt: now
+      }
+      ctx.state.tickets.unshift(ticket)
+      ctx.audit('ticket.create', ticket.subject)
+      await ctx.save()
+      return json(ticket, 201)
+    }
+
+    const replyMatch = ctx.pathname.match(/^\/api\/billing\/tickets\/([^/]+)\/reply$/)
+    if (replyMatch && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(replyMatch[1])
+      const ticket = ctx.state.tickets.find((t) => t.id === id)
+      if (!ticket) return json({ message: 'Ticket not found' }, 404)
+      if (!canAccessTenant(ctx, ticket.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const body = await readBody<{ message?: string; status?: 'open' | 'answered' | 'closed' }>(
+        ctx.request
+      )
+      const now = new Date().toISOString()
+      if (body.message?.trim()) {
+        ticket.messages.push({
+          sender: ctx.session!.username,
+          role: ctx.session!.role,
+          body: body.message.trim(),
+          createdAt: now
+        })
+      }
+      ticket.status =
+        body.status || (ctx.session!.role === 'admin' ? 'answered' : 'open')
+      ticket.updatedAt = now
+      await ctx.save()
+      return json(ticket)
+    }
+
+    return null
+  }
+}

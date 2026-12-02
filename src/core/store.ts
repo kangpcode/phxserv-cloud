@@ -1,0 +1,437 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import { dirname, resolve } from 'node:path'
+import type { CloudEnv, CloudState } from '../types'
+import { hashPassword, randomId } from './auth'
+
+export function createSeedCloudState(env: CloudEnv = {}): CloudState {
+  const now = new Date().toISOString()
+  const adminUser = env.CLOUD_ADMIN_USER?.trim() || 'rootadmin'
+  const adminPass = env.CLOUD_ADMIN_PASS?.trim() || 'phxcloud123'
+  const nodeUuid = env.CLOUD_NODE_UUID?.trim() || randomId('node_', 8)
+  const execMode = env.CLOUD_EXEC_MODE === 'systemd' ? 'systemd' : 'dry-run'
+
+  return {
+    version: 1,
+    panelSettings: {
+      panelName: 'PhoeniXServ Cloud',
+      hostname: os.hostname() || 'cloud-node-01.phxserv.local',
+      panelVersion: '1.0.0',
+      execMode,
+      defaultWebServer: 'nginx',
+      defaultPhpVersion: '8.3',
+      wafEnabled: true,
+      fail2banEnabled: true
+    },
+    portal: {
+      apiUrl: (env.PHOENIXSERV_API_URL || 'https://api-phxserv.pcode.my.id').replace(/\/+$/, ''),
+      apiKey: env.PHOENIXSERV_API_KEY?.trim() || '',
+      nodeUuid,
+      licenseCode: env.CLOUD_LICENSE_KEY?.trim() || '',
+      entitlement: {
+        valid: false,
+        plan: 'community',
+        maxTenants: 10,
+        maxDomains: 25,
+        proPluginsEnabled: false,
+        whmcsBillingEnabled: true
+      }
+    },
+    users: [
+      {
+        id: 'usr_admin',
+        username: adminUser,
+        email: 'admin@phxserv.local',
+        passwordHash: hashPassword(adminPass),
+        role: 'admin',
+        active: true,
+        createdAt: now
+      },
+      {
+        id: 'usr_demo_client',
+        username: 'client1',
+        email: 'client1@example.com',
+        passwordHash: hashPassword('client123'),
+        role: 'client',
+        tenantId: 'ten_demo',
+        active: true,
+        createdAt: now
+      }
+    ],
+    services: [
+      {
+        id: 'svc_nginx',
+        app: 'nginx',
+        displayName: 'Nginx Web Server',
+        category: 'webserver',
+        installedVersion: '1.27.4',
+        availableVersions: [{ version: '1.27.4', mVersion: '1.27', url: 'https://nginx.org/download/nginx-1.27.4.tar.gz' }],
+        port: 80,
+        status: 'running',
+        autoStart: true,
+        memoryMb: 42,
+        pid: 1204,
+        updatedAt: now
+      },
+      {
+        id: 'svc_caddy',
+        app: 'caddy',
+        displayName: 'Caddy Server (Auto HTTPS)',
+        category: 'webserver',
+        installedVersion: '2.9.1',
+        availableVersions: [{ version: '2.9.1', mVersion: '2.9', url: 'https://github.com/caddyserver/caddy/releases/download/v2.9.1/caddy_2.9.1_linux_amd64.tar.gz' }],
+        port: 2019,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
+        updatedAt: now
+      },
+      {
+        id: 'svc_apache',
+        app: 'apache',
+        displayName: 'Apache HTTPD',
+        category: 'webserver',
+        installedVersion: '2.4.63',
+        availableVersions: [{ version: '2.4.63', mVersion: '2.4', url: 'https://archive.apache.org/dist/httpd/httpd-2.4.63.tar.gz' }],
+        port: 8080,
+        status: 'stopped',
+        autoStart: false,
+        memoryMb: 0,
+        updatedAt: now
+      },
+      {
+        id: 'svc_php83',
+        app: 'php',
+        displayName: 'PHP-FPM 8.3',
+        category: 'runtime',
+        installedVersion: '8.3.17',
+        availableVersions: [
+          { version: '8.4.4', mVersion: '8.4', url: 'https://dl.static-php.dev/static-php-cli/bulk/php-8.4.4-fpm-linux-x86_64.tar.gz' },
+          { version: '8.3.17', mVersion: '8.3', url: 'https://dl.static-php.dev/static-php-cli/bulk/php-8.3.17-fpm-linux-x86_64.tar.gz' }
+        ],
+        port: 9083,
+        status: 'running',
+        autoStart: true,
+        memoryMb: 128,
+        pid: 1348,
+        updatedAt: now
+      },
+      {
+        id: 'svc_mysql',
+        app: 'mysql',
+        displayName: 'MySQL Server',
+        category: 'database',
+        installedVersion: '8.4.4',
+        availableVersions: [{ version: '8.4.4', mVersion: '8.4', url: 'https://dev.mysql.com/get/Downloads/MySQL-8.4/mysql-8.4.4-linux-glibc2.28-x86_64.tar.xz' }],
+        port: 3306,
+        status: 'running',
+        autoStart: true,
+        memoryMb: 410,
+        pid: 1502,
+        updatedAt: now
+      },
+      {
+        id: 'svc_redis',
+        app: 'redis',
+        displayName: 'Redis Cache',
+        category: 'cache',
+        installedVersion: '7.4.2',
+        availableVersions: [{ version: '7.4.2', mVersion: '7.4', url: 'https://github.com/redis/redis/archive/refs/tags/7.4.2.tar.gz' }],
+        port: 6379,
+        status: 'running',
+        autoStart: true,
+        memoryMb: 36,
+        pid: 1611,
+        updatedAt: now
+      }
+    ],
+    plans: [
+      {
+        id: 'plan_starter',
+        name: 'Starter Cloud',
+        slug: 'starter',
+        priceMonthly: 5,
+        currency: 'USD',
+        diskQuotaMb: 10240,
+        bandwidthGb: 500,
+        maxSites: 3,
+        maxDatabases: 3,
+        maxFtp: 3,
+        allowSsl: true,
+        allowCron: true,
+        active: true
+      },
+      {
+        id: 'plan_business',
+        name: 'Business NVMe',
+        slug: 'business',
+        priceMonthly: 15,
+        currency: 'USD',
+        diskQuotaMb: 51200,
+        bandwidthGb: 2000,
+        maxSites: 20,
+        maxDatabases: 20,
+        maxFtp: 20,
+        allowSsl: true,
+        allowCron: true,
+        active: true
+      },
+      {
+        id: 'plan_agency',
+        name: 'Agency Dedicated',
+        slug: 'agency',
+        priceMonthly: 45,
+        currency: 'USD',
+        diskQuotaMb: 204800,
+        bandwidthGb: 10000,
+        maxSites: 100,
+        maxDatabases: 100,
+        maxFtp: 100,
+        allowSsl: true,
+        allowCron: true,
+        active: true
+      }
+    ],
+    tenants: [
+      {
+        id: 'ten_demo',
+        name: 'Demo Client Studio',
+        email: 'client1@example.com',
+        company: 'Nusantara Dev',
+        planId: 'plan_business',
+        userId: 'usr_demo_client',
+        status: 'active',
+        diskUsedMb: 640,
+        bandwidthUsedGb: 18,
+        createdAt: now,
+        updatedAt: now
+      }
+    ],
+    sites: [
+      {
+        id: 'site_demo',
+        tenantId: 'ten_demo',
+        domain: 'app.demo-client.test',
+        aliases: ['www.app.demo-client.test'],
+        webServer: 'nginx',
+        phpVersion: '8.3',
+        runtimeType: 'php',
+        docRoot: 'ten_demo/app.demo-client.test/public',
+        sslEnabled: true,
+        forceHttps: true,
+        sslIssuer: 'letsencrypt',
+        sslExpiresAt: new Date(Date.now() + 85 * 86400000).toISOString(),
+        status: 'active',
+        createdAt: now,
+        updatedAt: now
+      }
+    ],
+    databases: [
+      {
+        id: 'db_demo',
+        tenantId: 'ten_demo',
+        engine: 'mysql',
+        name: 'ten_demo_app',
+        username: 'ten_demo_user',
+        passwordMasked: '••••••••••••',
+        host: '127.0.0.1',
+        port: 3306,
+        sizeMb: 24,
+        status: 'active',
+        createdAt: now
+      }
+    ],
+    ftpAccounts: [
+      {
+        id: 'ftp_demo',
+        tenantId: 'ten_demo',
+        username: 'ftp_demo',
+        passwordHash: hashPassword('demo-ftp-pass'),
+        homeDir: 'ten_demo/app.demo-client.test',
+        quotaMb: 5120,
+        status: 'active',
+        createdAt: now
+      }
+    ],
+    cronJobs: [
+      {
+        id: 'cron_demo',
+        tenantId: 'ten_demo',
+        name: 'Laravel Queue & Scheduler',
+        schedule: '* * * * *',
+        command: 'php artisan schedule:run',
+        enabled: true,
+        lastRunAt: now,
+        lastStatus: 'ok',
+        createdAt: now
+      }
+    ],
+    firewallRules: [
+      { id: 'fw_22', port: '22', protocol: 'tcp', action: 'allow', source: '0.0.0.0/0', comment: 'SSH', enabled: true, createdAt: now },
+      { id: 'fw_80', port: '80', protocol: 'tcp', action: 'allow', source: '0.0.0.0/0', comment: 'HTTP', enabled: true, createdAt: now },
+      { id: 'fw_443', port: '443', protocol: 'tcp', action: 'allow', source: '0.0.0.0/0', comment: 'HTTPS', enabled: true, createdAt: now },
+      { id: 'fw_8888', port: '8888', protocol: 'tcp', action: 'allow', source: '0.0.0.0/0', comment: 'PhoeniXServ Cloud Panel', enabled: true, createdAt: now }
+    ],
+    orders: [
+      {
+        id: 'ord_demo',
+        tenantId: 'ten_demo',
+        planId: 'plan_business',
+        domain: 'app.demo-client.test',
+        billingCycle: 'monthly',
+        amount: 15,
+        currency: 'USD',
+        status: 'active',
+        invoiceId: 'inv_demo_1',
+        createdAt: now
+      }
+    ],
+    invoices: [
+      {
+        id: 'inv_demo_1',
+        number: 'INV-2026-0001',
+        tenantId: 'ten_demo',
+        orderId: 'ord_demo',
+        description: 'Business NVMe Hosting — app.demo-client.test (Monthly)',
+        amount: 15,
+        tax: 0,
+        total: 15,
+        currency: 'USD',
+        status: 'paid',
+        dueDate: now,
+        paidAt: now,
+        paymentMethod: 'Portal Wallet',
+        createdAt: now
+      }
+    ],
+    tickets: [
+      {
+        id: 'tkt_demo_1',
+        tenantId: 'ten_demo',
+        subject: 'Selamat datang di PhoeniXServ Cloud',
+        department: 'Technical',
+        priority: 'low',
+        status: 'answered',
+        messages: [
+          {
+            sender: adminUser,
+            role: 'admin',
+            body: 'Akun hosting dan website app.demo-client.test Anda sudah aktif dengan SSL otomatis.',
+            createdAt: now
+          }
+        ],
+        createdAt: now,
+        updatedAt: now
+      }
+    ],
+    plugins: [
+      {
+        id: 'cp-phpmyadmin',
+        slug: 'phpmyadmin',
+        name: 'phpMyAdmin Web Console',
+        category: 'database',
+        version: '5.2.2',
+        tier: 'free',
+        description: 'One-click web SQL administration for tenant MySQL and MariaDB databases.',
+        installed: true,
+        enabled: true,
+        config: { port: 8088, allowRoot: false },
+        installedAt: now
+      },
+      {
+        id: 'cp-fail2ban',
+        slug: 'fail2ban-shield',
+        name: 'Fail2Ban Intrusion Guard',
+        category: 'security',
+        version: '1.2.0',
+        tier: 'free',
+        description: 'Automated SSH, FTP, and panel brute-force jail management.',
+        installed: true,
+        enabled: true,
+        config: { maxRetry: 5, banMinutes: 60 },
+        installedAt: now
+      },
+      {
+        id: 'cp-nginx-waf',
+        slug: 'nginx-waf',
+        name: 'Nginx WAF & Rate Shield',
+        category: 'security',
+        version: '2.4.0',
+        tier: 'pro',
+        description: 'OWASP ruleset, CC/DDoS rate limiting, and real-time IP blocking.',
+        installed: false,
+        enabled: false,
+        config: { rateLimitRps: 50 }
+      },
+      {
+        id: 'cp-s3-backup',
+        slug: 's3-backup',
+        name: 'S3 & R2 Auto Backup',
+        category: 'backup',
+        version: '1.5.0',
+        tier: 'pro',
+        description: 'Encrypted incremental snapshots to Cloudflare R2 or AWS S3.',
+        installed: false,
+        enabled: false,
+        config: { bucket: '', endpoint: '' }
+      }
+    ],
+    backups: [
+      {
+        id: 'bkp_init',
+        scope: 'full',
+        label: 'Initial System Snapshot',
+        sizeKb: 124,
+        status: 'completed',
+        createdAt: now
+      }
+    ],
+    auditLogs: []
+  }
+}
+
+export class CloudStore {
+  private state: CloudState | null = null
+
+  constructor(
+    private readonly filePath: string | null,
+    private readonly env: CloudEnv
+  ) {}
+
+  load(): CloudState {
+    if (this.state) return this.state
+    if (this.filePath && existsSync(this.filePath)) {
+      try {
+        this.state = JSON.parse(readFileSync(this.filePath, 'utf8')) as CloudState
+        return this.state
+      } catch {
+        // Re-seed if corrupted
+      }
+    }
+    this.state = createSeedCloudState(this.env)
+    this.saveSync()
+    return this.state
+  }
+
+  async save(): Promise<void> {
+    this.saveSync()
+  }
+
+  private saveSync(): void {
+    if (!this.filePath || !this.state) return
+    const dir = dirname(this.filePath)
+    mkdirSync(dir, { recursive: true })
+    const tmp = `${this.filePath}.tmp`
+    writeFileSync(tmp, JSON.stringify(this.state, null, 2), 'utf8')
+    renameSync(tmp, this.filePath)
+  }
+
+  reset(next: CloudState): void {
+    this.state = next
+    this.saveSync()
+  }
+}
+
+export function resolveWorkspaceRoot(env: CloudEnv): string {
+  return resolve(env.CLOUD_WORKSPACE_ROOT || './sandbox')
+}

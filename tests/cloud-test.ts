@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createCloudApp } from '../src/app'
+
+async function callApp(
+  app: ReturnType<typeof createCloudApp>,
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  return app.handleRequest(new Request(`http://127.0.0.1:8888${path}`, init))
+}
+
+function extractSessionCookie(res: Response): string {
+  const raw = res.headers.get('set-cookie') || ''
+  return raw.split(';')[0]
+}
+
+async function runTests() {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'phx-cloud-test-'))
+  try {
+    const app = createCloudApp({
+      CLOUD_DATA_FILE: ':memory:',
+      CLOUD_WORKSPACE_ROOT: tempRoot,
+      CLOUD_ADMIN_USER: 'rootadmin',
+      CLOUD_ADMIN_PASS: 'phxcloud123',
+      CLOUD_SESSION_SECRET: 'test-cloud-secret',
+      PHOENIXSERV_API_URL: 'https://portal.test.local',
+      PHOENIXSERV_API_KEY: 'phx_test_cloud_key',
+      CLOUD_NODE_UUID: 'node-int-01',
+      CLOUD_LICENSE_KEY: 'PHX-CLOUD-PRO-001'
+    })
+
+    // 1. Health & Auth guards
+    const healthRes = await callApp(app, '/health')
+    assert.equal(healthRes.status, 200)
+    const healthJson = (await healthRes.json()) as { ok: boolean; modules: string[] }
+    assert.equal(healthJson.ok, true)
+    assert.ok(healthJson.modules.includes('hosting'))
+    assert.ok(healthJson.modules.includes('billing'))
+
+    const unauthState = await callApp(app, '/api/state')
+    assert.equal(unauthState.status, 401)
+
+    const loginPage = await callApp(app, '/login')
+    assert.equal(loginPage.status, 200)
+    const loginHtml = await loginPage.text()
+    assert.ok(loginHtml.includes('/api/auth/login'))
+
+    // 2. Admin login + dashboard HTML + module registry
+    const badLogin = await callApp(app, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'rootadmin', password: 'wrong' })
+    })
+    assert.equal(badLogin.status, 401)
+
+    const adminLogin = await callApp(app, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'rootadmin', password: 'phxcloud123' })
+    })
+    assert.equal(adminLogin.status, 200)
+    const adminCookie = extractSessionCookie(adminLogin)
+    assert.ok(adminCookie.startsWith('phx_cloud_session='))
+
+    const adminPageRes = await callApp(app, '/admin', { headers: { cookie: adminCookie } })
+    assert.equal(adminPageRes.status, 200)
+    const adminHtml = await adminPageRes.text()
+    assert.ok(adminHtml.includes('WHMCS Billing & Clients'))
+    assert.ok(adminHtml.includes('Plugin Store (aaPanel)'))
+
+    // 3. Telemetry & Services lifecycle
+    const telRes = await callApp(app, '/api/telemetry', { headers: { cookie: adminCookie } })
+    assert.equal(telRes.status, 200)
+    const tel = (await telRes.json()) as { cpu: { cores: number }; memory: { totalMb: number } }
+    assert.ok(tel.cpu.cores >= 1)
+    assert.ok(tel.memory.totalMb > 0)
+
+    const stopSvc = await callApp(app, '/api/services/svc_nginx/stop', {
+      method: 'POST',
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(stopSvc.status, 200)
+    assert.equal(((await stopSvc.json()) as { status: string }).status, 'stopped')
+
+    const startSvc = await callApp(app, '/api/services/svc_nginx/start', {
+      method: 'POST',
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(startSvc.status, 200)
+    assert.equal(((await startSvc.json()) as { status: string }).status, 'running')
+
+    // 4. Websites + Vhost generation + File Manager path traversal protection
+    const siteCreate = await callApp(app, '/api/hosting/sites', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        domain: 'shop.acme.test',
+        webServer: 'caddy',
+        runtimeType: 'php',
+        phpVersion: '8.3',
+        sslEnabled: true
+      })
+    })
+    assert.equal(siteCreate.status, 201)
+    const siteBody = (await siteCreate.json()) as { id: string; domain: string; vhostPreview: string }
+    assert.ok(siteBody.vhostPreview.includes('shop.acme.test'))
+    assert.ok(existsSync(join(tempRoot, 'vhosts', 'caddy', 'shop.acme.test.conf')))
+
+    const writeFileRes = await callApp(app, '/api/hosting/files/write', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ path: 'ten_demo/shop.acme.test/public/hello.txt', content: 'hi cloud' })
+    })
+    assert.equal(writeFileRes.status, 200)
+    assert.equal(
+      readFileSync(join(tempRoot, 'sites', 'ten_demo/shop.acme.test/public/hello.txt'), 'utf8'),
+      'hi cloud'
+    )
+
+    const traversalRes = await callApp(app, '/api/hosting/files?path=../../etc/passwd', {
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(traversalRes.status, 400)
+
+    // 5. Client login & RBAC scoping + WHMCS Order -> Invoice Pay -> Auto Provisioning
+    const clientLogin = await callApp(app, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'client1', password: 'client123' })
+    })
+    assert.equal(clientLogin.status, 200)
+    const clientCookie = extractSessionCookie(clientLogin)
+
+    const clientAdminOnly = await callApp(app, '/api/services/svc_nginx/restart', {
+      method: 'POST',
+      headers: { cookie: clientCookie }
+    })
+    assert.equal(clientAdminOnly.status, 403)
+
+    const clientPageRes = await callApp(app, '/client', { headers: { cookie: clientCookie } })
+    assert.equal(clientPageRes.status, 200)
+
+    const orderRes = await callApp(app, '/api/billing/orders', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: clientCookie },
+      body: JSON.stringify({
+        planId: 'plan_business',
+        domain: 'autoprov.example.com',
+        billingCycle: 'monthly'
+      })
+    })
+    assert.equal(orderRes.status, 201)
+    const orderJson = (await orderRes.json()) as {
+      order: { id: string; status: string }
+      invoice: { id: string; status: string }
+    }
+    assert.equal(orderJson.invoice.status, 'unpaid')
+
+    const payRes = await callApp(app, `/api/billing/invoices/${orderJson.invoice.id}/pay`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: clientCookie },
+      body: JSON.stringify({ paymentMethod: 'card' })
+    })
+    assert.equal(payRes.status, 200)
+    const payJson = (await payRes.json()) as {
+      invoice: { status: string }
+      provisionedSite: { domain: string } | null
+    }
+    assert.equal(payJson.invoice.status, 'paid')
+    assert.equal(payJson.provisionedSite?.domain, 'autoprov.example.com')
+
+    // 6. Pro Plugin gating BEFORE license verification vs AFTER license verification via Portal mock
+    const proPluginBlocked = await callApp(app, '/api/plugins/nginx-waf/install', {
+      method: 'POST',
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(proPluginBlocked.status, 403)
+
+    const originalFetch = globalThis.fetch
+    try {
+      globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+        const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        if (urlStr.endsWith('/api/cloud/license/verify')) {
+          return new Response(
+            JSON.stringify({
+              code: 200,
+              data: {
+                valid: true,
+                plan: 'pro',
+                maxTenants: 100,
+                maxDomains: 500,
+                proPluginsEnabled: true,
+                whmcsBillingEnabled: true
+              }
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        if (urlStr.endsWith('/api/cloud/plugins')) {
+          return new Response(
+            JSON.stringify({
+              code: 200,
+              data: [
+                {
+                  slug: 'waf-shield-pro',
+                  name: 'WAF Shield Pro',
+                  category: 'security',
+                  version: '2.0.0',
+                  tier: 'pro',
+                  description: 'Real-time OWASP WAF filter'
+                }
+              ]
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        if (urlStr.endsWith('/api/cloud/heartbeat')) {
+          return new Response(
+            JSON.stringify({ code: 200, data: { nodeUuid: 'node-int-01', status: 'online' } }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        if (urlStr.includes('/api/version/fetch')) {
+          return new Response(
+            JSON.stringify({
+              code: 200,
+              data: [{ version: '2.10.2' }, { version: '2.9.1' }]
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        return originalFetch(input as any, init)
+      }
+
+      const verifyRes = await callApp(app, '/api/portal/license/verify', {
+        method: 'POST',
+        headers: { cookie: adminCookie }
+      })
+      assert.equal(verifyRes.status, 200)
+      const verifyBody = (await verifyRes.json()) as {
+        ok: boolean
+        portal: {
+          entitlement: { plan: string; valid: boolean; proPluginsEnabled: boolean }
+        }
+      }
+      assert.equal(verifyBody.ok, true)
+      assert.equal(verifyBody.portal.entitlement.plan, 'pro')
+      assert.equal(verifyBody.portal.entitlement.valid, true)
+      assert.equal(verifyBody.portal.entitlement.proPluginsEnabled, true)
+
+      const proPluginUnlocked = await callApp(app, '/api/plugins/nginx-waf/install', {
+        method: 'POST',
+        headers: { cookie: adminCookie }
+      })
+      assert.equal(proPluginUnlocked.status, 200)
+
+      const syncPlgRes = await callApp(app, '/api/plugins/sync', {
+        method: 'POST',
+        headers: { cookie: adminCookie }
+      })
+      assert.equal(syncPlgRes.status, 200)
+      const syncPlgBody = (await syncPlgRes.json()) as {
+        ok: boolean
+        plugins: Array<{ slug: string }>
+      }
+      assert.equal(syncPlgBody.ok, true)
+      assert.ok(syncPlgBody.plugins.some((p) => p.slug === 'waf-shield-pro'))
+
+      const hbRes = await callApp(app, '/api/portal/heartbeat', {
+        method: 'POST',
+        headers: { cookie: adminCookie }
+      })
+      assert.equal(hbRes.status, 200)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+
+    // 7. Cron run, backup snapshot, firewall add, and export check
+    const cronCreate = await callApp(app, '/api/hosting/cron', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        name: 'DB Backup Nightly',
+        schedule: '0 2 * * *',
+        command: 'mysqldump --all-databases'
+      })
+    })
+    assert.equal(cronCreate.status, 201)
+    const cronJson = (await cronCreate.json()) as { id: string }
+    const cronRun = await callApp(app, `/api/hosting/cron/${cronJson.id}/run`, {
+      method: 'POST',
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(cronRun.status, 200)
+
+    const bkpCreate = await callApp(app, '/api/backups', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ scope: 'full', label: 'Integration Snapshot' })
+    })
+    assert.equal(bkpCreate.status, 201)
+
+    const fwAdd = await callApp(app, '/api/security/firewall', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ port: '6379', protocol: 'tcp', action: 'deny', comment: 'Block public Redis' })
+    })
+    assert.equal(fwAdd.status, 201)
+
+    const expRes = await callApp(app, '/api/export', { headers: { cookie: adminCookie } })
+    assert.equal(expRes.status, 200)
+
+    console.log('phxserv-cloud-test: all assertions passed')
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true })
+  }
+}
+
+runTests().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

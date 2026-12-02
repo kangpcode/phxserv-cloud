@@ -1,0 +1,17 @@
+{
+  "name": "phxserv-cloud",
+  "private": true,
+  "version": "1.0.0",
+  "description": "PhoeniXServ Cloud — Modular Monolith Hosting Panel (cPanel + WHMCS + PhoeniXServ + aaPanel architecture)",
+  "type": "module",
+  "scripts": {
+    "dev": "npx tsx src/server.ts",
+    "start": "node --experimental-strip-types src/server.ts",
+    "build": "npx tsc -p tsconfig.json",
+    "check": "npx tsc -p tsconfig.json --noEmit",
+    "test": "npx tsx tests/cloud-test.ts"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

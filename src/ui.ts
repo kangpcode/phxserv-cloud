@@ -1,0 +1,1656 @@
+import type { CloudState } from './types'
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+const SHARED_STYLES = `
+:root {
+  --bg: #0b1120;
+  --bg-elev: #111a2e;
+  --bg-card: #16223b;
+  --border: #253659;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-strong: #0284c7;
+  --ok: #10b981;
+  --warn: #f59e0b;
+  --danger: #ef4444;
+  --purple: #a78bfa;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+a { color: var(--accent); text-decoration: none; }
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: #1d2d4d;
+  color: var(--text);
+  border-radius: 8px;
+  padding: 7px 12px;
+  transition: background 0.15s, border-color 0.15s;
+}
+button:hover { background: #263b63; border-color: #3b578c; }
+button.primary {
+  background: linear-gradient(135deg, #0284c7, #2563eb);
+  border-color: #38bdf8;
+  color: #fff;
+  font-weight: 600;
+}
+button.primary:hover { filter: brightness(1.1); }
+button.success { background: #059669; border-color: #10b981; color: #fff; }
+button.warn { background: #b45309; border-color: #f59e0b; color: #fff; }
+button.danger { background: #b91c1c; border-color: #ef4444; color: #fff; }
+button.sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+input, select, textarea {
+  width: 100%;
+  background: #0d1526;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+}
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.layout {
+  display: grid;
+  grid-template-columns: 245px 1fr;
+  min-height: 100vh;
+}
+.sidebar {
+  background: var(--bg-elev);
+  border-right: 1px solid var(--border);
+  padding: 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.brand-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #38bdf8, #6366f1);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  color: #fff;
+}
+.nav { display: flex; flex-direction: column; gap: 4px; }
+.nav button {
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 9px 11px;
+  border-radius: 8px;
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.nav button:hover { background: #192642; color: var(--text); }
+.nav button.active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #fff;
+  font-weight: 600;
+}
+.main {
+  padding: 20px 24px 40px;
+  overflow-x: hidden;
+}
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.grid { display: grid; gap: 14px; }
+.grid-2 { grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); }
+.grid-3 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.grid-4 { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+}
+.card h3 { margin: 0 0 12px; font-size: 15px; }
+.metric-val { font-size: 24px; font-weight: 700; margin: 4px 0; }
+.muted { color: var(--muted); font-size: 12px; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #10192d;
+  font-weight: 600;
+}
+.pill.ok { border-color: rgba(16,185,129,.5); color: #34d399; background: rgba(16,185,129,.12); }
+.pill.warn { border-color: rgba(245,158,11,.5); color: #fbbf24; background: rgba(245,158,11,.12); }
+.pill.danger { border-color: rgba(239,68,68,.5); color: #f87171; background: rgba(239,68,68,.12); }
+.pill.info { border-color: rgba(56,189,248,.5); color: #7dd3fc; background: rgba(56,189,248,.12); }
+.pill.pro { border-color: rgba(167,139,250,.55); color: #c4b5fd; background: rgba(167,139,250,.14); }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.field label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #0d1526;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.bar > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #10b981);
+}
+.toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 9999;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #0f172a;
+  border: 1px solid var(--accent);
+  color: #fff;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  display: none;
+  max-width: 420px;
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.72);
+  display: none;
+  place-items: center;
+  z-index: 9998;
+  padding: 20px;
+}
+.modal {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  max-width: 760px;
+  width: 100%;
+  max-height: 85vh;
+  overflow: auto;
+  padding: 18px;
+}
+pre {
+  background: #09101f;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.hidden { display: none !important; }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
+}
+`
+
+export function renderCloudLoginPage(panelTitle = 'PhoeniXServ Cloud', version = '1.0.0'): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(panelTitle)} — Sign In</title>
+  <style>
+    ${SHARED_STYLES}
+    body {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: radial-gradient(circle at 20% 20%, rgba(56,189,248,0.14), transparent 45%),
+                  radial-gradient(circle at 80% 10%, rgba(99,102,241,0.16), transparent 45%),
+                  var(--bg);
+    }
+    .login-card {
+      width: 100%;
+      max-width: 430px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 24px 55px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <div class="login-card">
+    <div class="brand" style="border-bottom: 1px solid var(--border); margin-bottom: 18px;">
+      <div class="brand-badge">P</div>
+      <div>
+        <div style="font-weight:700;font-size:16px;">${escapeHtml(panelTitle)}</div>
+        <div class="muted">Monolith Cloud Panel (cPanel + WHMCS + aaPanel) · v${escapeHtml(version)}</div>
+      </div>
+    </div>
+
+    <form id="login-form" class="grid" style="gap: 14px;">
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" placeholder="Enter admin or client username" required />
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter password" required />
+      </div>
+      <div id="login-error" class="pill danger hidden"></div>
+      <button type="submit" class="primary" id="login-btn">Sign In to Cloud Panel</button>
+    </form>
+
+    <div class="muted" style="margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px;">
+      Integrated with PhoeniXServ Portal (<code>api-phxserv.pcode.my.id</code>) for runtime catalogs, licensing, and plugins.
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('login-form');
+    const errBox = document.getElementById('login-error');
+    const btn = document.getElementById('login-btn');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errBox.classList.add('hidden');
+      btn.disabled = true;
+      btn.textContent = 'Signing in...';
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('username').value.trim(),
+            password: document.getElementById('password').value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errBox.textContent = data.message || 'Authentication failed';
+          errBox.classList.remove('hidden');
+          return;
+        }
+        window.location.href = data.redirectTo || '/';
+      } catch (err) {
+        errBox.textContent = 'Network error while signing in';
+        errBox.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Sign In to Cloud Panel';
+      }
+    });
+  </script>
+</body>
+</html>`
+}
+
+export function renderAdminDashboardPage(username: string, state: CloudState): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(state.panelSettings.panelName)} — Cloud Admin</title>
+  <style>${SHARED_STYLES}</style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">P</div>
+        <div>
+          <div style="font-weight:700;" id="sb-panel-name">${escapeHtml(state.panelSettings.panelName)}</div>
+          <div class="muted">v${escapeHtml(state.panelSettings.panelVersion)} · <span id="sb-node-name">${escapeHtml(state.panelSettings.hostname)}</span></div>
+        </div>
+      </div>
+
+      <nav class="nav" id="admin-nav">
+        <button class="active" data-tab="overview">Overview & Health <span class="pill ok" id="nav-lic-badge">...</span></button>
+        <button data-tab="sites">Websites & SSL <span class="pill info" id="nav-sites-count">0</span></button>
+        <button data-tab="services">Services & Runtimes <span class="pill info" id="nav-svc-count">0</span></button>
+        <button data-tab="databases">Databases & FTP <span class="pill" id="nav-db-count">0</span></button>
+        <button data-tab="files">Files & Cron Jobs</button>
+        <button data-tab="security">Firewall & Backups</button>
+        <button data-tab="billing">WHMCS Billing & Clients <span class="pill warn" id="nav-inv-count">0</span></button>
+        <button data-tab="plugins">Plugin Store (aaPanel) <span class="pill pro" id="nav-plg-count">0</span></button>
+        <button data-tab="portal">Portal, Settings & Audit</button>
+      </nav>
+
+      <div style="margin-top:auto; border-top:1px solid var(--border); padding-top:12px;">
+        <div class="muted">Signed in as <strong>${escapeHtml(username)}</strong> (Root Admin)</div>
+        <div class="row" style="margin-top:8px;">
+          <button class="sm" id="btn-refresh-all">Refresh</button>
+          <button class="sm danger" id="btn-logout">Logout</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h2 style="margin:0;" id="page-heading">Cloud Server Overview</h2>
+          <div class="muted" id="page-subtitle">Monolith Hosting, WHMCS Billing & PhoeniXServ Orchestration</div>
+        </div>
+        <div class="row">
+          <span class="pill info" id="hdr-exec-mode">mode: ${escapeHtml(state.panelSettings.execMode)}</span>
+          <span class="pill" id="hdr-portal-status">Portal: idle</span>
+          <button class="sm primary" id="btn-quick-sync">Sync Portal</button>
+          <button class="sm" id="btn-quick-hb">Heartbeat</button>
+        </div>
+      </div>
+
+      <!-- TAB: OVERVIEW -->
+      <section class="tab-panel" id="tab-overview">
+        <div class="grid grid-4" id="telemetry-cards"></div>
+        <div class="grid grid-2" style="margin-top:14px;">
+          <div class="card">
+            <h3>License & Portal Entitlement</h3>
+            <div id="overview-license-box"></div>
+            <div class="row" style="margin-top:12px;">
+              <button class="sm primary" onclick="verifyLicense()">Verify License</button>
+              <button class="sm" onclick="checkPanelUpdate()">Check Update</button>
+              <button class="sm" onclick="runLifecycle()">Run Overdue Lifecycle</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Platform Inventory</h3>
+            <div id="overview-inventory-box"></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:14px;">
+          <h3>Recent Audit Activity</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead>
+              <tbody id="overview-audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: WEBSITES & SSL -->
+      <section class="tab-panel hidden" id="tab-sites">
+        <div class="card" style="margin-bottom:14px;">
+          <h3>Deploy Website / Virtual Host</h3>
+          <form id="form-add-site" class="form-grid">
+            <div class="field"><label>Domain</label><input id="site-domain" placeholder="app.example.com" required /></div>
+            <div class="field"><label>Tenant</label><select id="site-tenant"></select></div>
+            <div class="field"><label>Web Server</label>
+              <select id="site-webserver"><option value="nginx">Nginx</option><option value="caddy">Caddy</option><option value="apache">Apache</option></select>
+            </div>
+            <div class="field"><label>Runtime</label>
+              <select id="site-runtime"><option value="php">PHP</option><option value="node">Node.js</option><option value="python">Python</option><option value="static">Static</option><option value="proxy">Reverse Proxy</option></select>
+            </div>
+            <div class="field"><label>PHP Version</label><input id="site-php" value="8.3" /></div>
+            <div class="field"><label>Proxy Target (if proxy)</label><input id="site-proxy" placeholder="http://127.0.0.1:3000" /></div>
+            <div class="field"><label>Auto SSL</label><select id="site-ssl"><option value="1">Let's Encrypt</option><option value="0">Disabled</option></select></div>
+            <div><button type="submit" class="primary">Create Website</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <h3>Hosted Websites</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Domain</th><th>Tenant</th><th>Stack</th><th>SSL</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody id="sites-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: SERVICES & RUNTIMES -->
+      <section class="tab-panel hidden" id="tab-services">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+            <h3 style="margin:0;">PhoeniXServ Managed Runtimes & Services</h3>
+            <button class="sm primary" onclick="syncServices()">Sync Versions from Portal</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Service</th><th>Active Version</th><th>Install Version</th><th>Port / PID</th><th>Status</th><th>Controls</th></tr></thead>
+              <tbody id="services-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: DATABASES & FTP -->
+      <section class="tab-panel hidden" id="tab-databases">
+        <div class="grid grid-2">
+          <div class="card">
+            <h3>Create Database</h3>
+            <form id="form-add-db" class="form-grid" style="margin-bottom:14px;">
+              <div class="field"><label>Engine</label>
+                <select id="db-engine"><option value="mysql">MySQL</option><option value="mariadb">MariaDB</option><option value="postgresql">PostgreSQL</option><option value="redis">Redis</option><option value="mongodb">MongoDB</option></select>
+              </div>
+              <div class="field"><label>DB Name</label><input id="db-name" placeholder="app_prod" required /></div>
+              <div class="field"><label>Username</label><input id="db-user" placeholder="app_usr" /></div>
+              <div class="field"><label>Tenant</label><select id="db-tenant"></select></div>
+              <div><button type="submit" class="primary">Create DB</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Name</th><th>Engine</th><th>User</th><th>Port</th><th></th></tr></thead>
+                <tbody id="db-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>FTP Accounts</h3>
+            <form id="form-add-ftp" class="form-grid" style="margin-bottom:14px;">
+              <div class="field"><label>Username</label><input id="ftp-user" placeholder="deploy_ftp" required /></div>
+              <div class="field"><label>Password</label><input id="ftp-pass" type="password" value="ftp12345" required /></div>
+              <div class="field"><label>Quota (MB)</label><input id="ftp-quota" type="number" value="2048" /></div>
+              <div class="field"><label>Tenant</label><select id="ftp-tenant"></select></div>
+              <div><button type="submit" class="primary">Create FTP</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Username</th><th>Home</th><th>Quota</th><th>Status</th><th></th></tr></thead>
+                <tbody id="ftp-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: FILES & CRON -->
+      <section class="tab-panel hidden" id="tab-files">
+        <div class="grid grid-2">
+          <div class="card">
+            <h3>Scoped File Manager</h3>
+            <div class="row" style="margin-bottom:10px;">
+              <input id="fm-path" placeholder="Relative path (empty = root)" style="flex:1;" />
+              <button class="sm primary" onclick="loadFiles()">Open</button>
+              <button class="sm" onclick="fmUp()">Up</button>
+            </div>
+            <div class="row" style="margin-bottom:10px;">
+              <input id="fm-new-name" placeholder="folder or filename.txt" style="flex:1;" />
+              <button class="sm" onclick="fmMkdir()">+ Folder</button>
+              <button class="sm success" onclick="fmNewFile()">+ File</button>
+            </div>
+            <div class="table-wrap" style="max-height:280px;overflow:auto;">
+              <table>
+                <thead><tr><th>Name</th><th>Kind</th><th>Size</th><th></th></tr></thead>
+                <tbody id="fm-tbody"></tbody>
+              </table>
+            </div>
+            <div id="fm-editor-box" class="hidden" style="margin-top:12px;">
+              <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+                <strong id="fm-editing-path"></strong>
+                <button class="sm primary" onclick="fmSaveFile()">Save File</button>
+              </div>
+              <textarea id="fm-editor" rows="8"></textarea>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Cron Scheduler</h3>
+            <form id="form-add-cron" class="form-grid" style="margin-bottom:14px;">
+              <div class="field"><label>Name</label><input id="cron-name" placeholder="Queue Worker" required /></div>
+              <div class="field"><label>Schedule</label><input id="cron-sched" value="*/5 * * * *" required /></div>
+              <div class="field"><label>Command</label><input id="cron-cmd" placeholder="php artisan schedule:run" required /></div>
+              <div><button type="submit" class="primary">Add Cron</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Name</th><th>Schedule</th><th>Last Output</th><th>Actions</th></tr></thead>
+                <tbody id="cron-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: SECURITY & BACKUPS -->
+      <section class="tab-panel hidden" id="tab-security">
+        <div class="grid grid-2">
+          <div class="card">
+            <h3>Firewall & WAF Rules</h3>
+            <form id="form-add-fw" class="form-grid" style="margin-bottom:12px;">
+              <div class="field"><label>Port</label><input id="fw-port" placeholder="8080" required /></div>
+              <div class="field"><label>Protocol</label><select id="fw-proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">Both</option></select></div>
+              <div class="field"><label>Action</label><select id="fw-action"><option value="allow">Allow</option><option value="deny">Deny</option></select></div>
+              <div class="field"><label>Comment</label><input id="fw-comment" placeholder="App port" /></div>
+              <div><button type="submit" class="primary">Add Rule</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Port</th><th>Proto</th><th>Action</th><th>Source</th><th></th></tr></thead>
+                <tbody id="fw-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Cloud Snapshots & Backups</h3>
+            <form id="form-add-bkp" class="form-grid" style="margin-bottom:12px;">
+              <div class="field"><label>Scope</label><select id="bkp-scope"><option value="full">Full Server</option><option value="site">Websites</option><option value="database">Databases</option></select></div>
+              <div class="field"><label>Label</label><input id="bkp-label" placeholder="Pre-deploy snapshot" /></div>
+              <div><button type="submit" class="primary">Create Backup</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Label</th><th>Scope</th><th>Size</th><th>Created</th><th></th></tr></thead>
+                <tbody id="bkp-tbody"></tbody>
+              </table>
+            </div>
+            <div class="row" style="margin-top:12px;">
+              <button class="sm" onclick="exportState()">Export JSON Snapshot</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: WHMCS BILLING -->
+      <section class="tab-panel hidden" id="tab-billing">
+        <div class="grid grid-2" style="margin-bottom:14px;">
+          <div class="card">
+            <h3>Hosting Plans</h3>
+            <form id="form-add-plan" class="form-grid" style="margin-bottom:12px;">
+              <div class="field"><label>Name</label><input id="plan-name" placeholder="Enterprise Cloud" required /></div>
+              <div class="field"><label>Price/mo ($)</label><input id="plan-price" type="number" value="49" /></div>
+              <div class="field"><label>Max Sites</label><input id="plan-sites" type="number" value="25" /></div>
+              <div class="field"><label>Max DBs</label><input id="plan-dbs" type="number" value="30" /></div>
+              <div><button type="submit" class="primary">Add Plan</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Plan</th><th>Price</th><th>Sites / DB / Disk</th></tr></thead>
+                <tbody id="plans-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Create Client / Tenant</h3>
+            <form id="form-add-tenant" class="form-grid" style="margin-bottom:12px;">
+              <div class="field"><label>Full Name</label><input id="ten-name" placeholder="Acme Studios" required /></div>
+              <div class="field"><label>Email</label><input id="ten-email" placeholder="ops@acme.io" required /></div>
+              <div class="field"><label>Username</label><input id="ten-user" placeholder="acme" required /></div>
+              <div class="field"><label>Password</label><input id="ten-pass" type="password" value="client123" /></div>
+              <div class="field"><label>Plan</label><select id="ten-plan"></select></div>
+              <div><button type="submit" class="primary">Create Tenant</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Client</th><th>Plan</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody id="tenants-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-2">
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+              <h3 style="margin:0;">Orders & Invoices (Auto-Provisioning)</h3>
+              <button class="sm warn" onclick="runLifecycle()">Run Overdue Check</button>
+            </div>
+            <form id="form-add-order" class="form-grid" style="margin-bottom:12px;">
+              <div class="field"><label>Tenant</label><select id="ord-tenant"></select></div>
+              <div class="field"><label>Plan</label><select id="ord-plan"></select></div>
+              <div class="field"><label>Domain</label><input id="ord-domain" placeholder="newclient.com" required /></div>
+              <div><button type="submit" class="primary">Create Order</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Invoice</th><th>Description</th><th>Total</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody id="inv-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Support Tickets</h3>
+            <form id="form-add-ticket" class="form-grid" style="margin-bottom:12px;">
+              <div class="field"><label>Tenant</label><select id="tkt-tenant"></select></div>
+              <div class="field"><label>Subject</label><input id="tkt-subject" placeholder="DNS or SSL help" required /></div>
+              <div class="field"><label>Message</label><input id="tkt-msg" placeholder="Initial message" required /></div>
+              <div><button type="submit" class="primary">Open Ticket</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Subject</th><th>Dept</th><th>Status</th><th>Replies</th><th>Action</th></tr></thead>
+                <tbody id="tkt-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: PLUGIN STORE -->
+      <section class="tab-panel hidden" id="tab-plugins">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0;">aaPanel-Style Plugin Marketplace</h3>
+              <div class="muted">Pro & Enterprise plugins require active license verification with PhoeniXServ Portal</div>
+            </div>
+            <button class="sm primary" onclick="syncPlugins()">Sync Catalog from Portal</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Plugin</th><th>Category</th><th>Tier</th><th>Version</th><th>State</th><th>Actions</th></tr></thead>
+              <tbody id="plugins-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: PORTAL, SETTINGS & AUDIT -->
+      <section class="tab-panel hidden" id="tab-portal">
+        <div class="grid grid-2" style="margin-bottom:14px;">
+          <div class="card">
+            <h3>PhoeniXServ Portal & License Integration</h3>
+            <form id="form-portal-cfg" class="grid" style="gap:10px;">
+              <div class="field"><label>Portal API URL</label><input id="ptl-url" /></div>
+              <div class="field"><label>Cloud Node API Key</label><input id="ptl-key" placeholder="phx_..." /></div>
+              <div class="field"><label>Cloud License Code</label><input id="ptl-lic" placeholder="PHX-CLOUD-..." /></div>
+              <div class="row">
+                <button type="submit" class="primary">Save Portal Config</button>
+                <button type="button" onclick="pingPortal()">Ping Portal</button>
+                <button type="button" class="success" onclick="verifyLicense()">Verify License</button>
+                <button type="button" onclick="sendHeartbeat()">Send Heartbeat</button>
+              </div>
+              <div class="row">
+                <input id="ptl-req-msg" placeholder="License activation / upgrade note" style="flex:1;" />
+                <button type="button" onclick="requestActivation()">Request Activation</button>
+              </div>
+            </form>
+            <pre id="ptl-result" style="margin-top:12px;">Portal ready.</pre>
+          </div>
+
+          <div class="card">
+            <h3>Panel & Runtime Settings</h3>
+            <form id="form-panel-settings" class="grid" style="gap:10px;">
+              <div class="field"><label>Panel Title</label><input id="set-panel-name" /></div>
+              <div class="field"><label>Node Hostname</label><input id="set-node-name" /></div>
+              <div class="form-grid">
+                <div class="field"><label>Execution Mode</label><select id="set-exec"><option value="dry-run">Dry Run (Safe)</option><option value="systemd">Systemd Host</option></select></div>
+                <div class="field"><label>Default Web Server</label><select id="set-ws"><option value="nginx">Nginx</option><option value="caddy">Caddy</option><option value="apache">Apache</option></select></div>
+                <div class="field"><label>Default PHP</label><input id="set-php" /></div>
+              </div>
+              <div class="row">
+                <label class="row"><input type="checkbox" id="set-waf" style="width:auto;" /> WAF Enabled</label>
+                <label class="row"><input type="checkbox" id="set-f2b" style="width:auto;" /> Fail2Ban Enabled</label>
+              </div>
+              <button type="submit" class="primary">Save Panel Settings</button>
+            </form>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Full Audit Log</h3>
+          <div class="table-wrap" style="max-height:300px;overflow:auto;">
+            <table>
+              <thead><tr><th>Time</th><th>Actor</th><th>Role</th><th>Action</th><th>Target</th></tr></thead>
+              <tbody id="full-audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+        <h3 id="modal-title" style="margin:0;">Preview</h3>
+        <button class="sm" onclick="closeModal()">Close</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let STATE = null;
+    let CURRENT_DIR = '';
+    let EDITING_FILE = '';
+
+    function esc(v) {
+      return String(v ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3500);
+    }
+
+    function openModal(title, htmlContent) {
+      document.getElementById('modal-title').textContent = title;
+      document.getElementById('modal-body').innerHTML = htmlContent;
+      document.getElementById('modal-backdrop').style.display = 'grid';
+    }
+    function closeModal() {
+      document.getElementById('modal-backdrop').style.display = 'none';
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { 'content-type': 'application/json', ...(opts.headers || {}) },
+        ...opts
+      });
+      const text = await res.text();
+      let data = {};
+      try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+      if (!res.ok) throw new Error(data.message || ('Request failed: ' + res.status));
+      return data;
+    }
+
+    function switchTab(tabId) {
+      document.querySelectorAll('#admin-nav button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === tabId);
+      });
+      document.querySelectorAll('.tab-panel').forEach((p) => {
+        p.classList.toggle('hidden', p.id !== 'tab-' + tabId);
+      });
+      if (tabId === 'files') loadFiles();
+    }
+
+    document.querySelectorAll('#admin-nav button').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+      await api('/api/auth/logout', { method: 'POST' });
+      window.location.href = '/login';
+    });
+    document.getElementById('btn-refresh-all').addEventListener('click', () => loadAll());
+    document.getElementById('btn-quick-sync').addEventListener('click', async () => {
+      try {
+        await syncServices();
+        await syncPlugins();
+      } catch (e) { toast(e.message); }
+    });
+    document.getElementById('btn-quick-hb').addEventListener('click', () => sendHeartbeat());
+
+    async function loadAll() {
+      const [stateRes, telRes] = await Promise.all([api('/api/state'), api('/api/telemetry')]);
+      STATE = stateRes;
+      renderAll(telRes);
+    }
+
+    function fillTenantSelect(selectId, selectedId) {
+      const sel = document.getElementById(selectId);
+      if (!sel || !STATE) return;
+      sel.innerHTML = STATE.tenants.map((t) => '<option value="' + esc(t.id) + '">' + esc(t.name) + ' (' + esc(t.status) + ')</option>').join('');
+      if (selectedId) sel.value = selectedId;
+    }
+
+    function fillPlanSelect(selectId) {
+      const sel = document.getElementById(selectId);
+      if (!sel || !STATE) return;
+      sel.innerHTML = STATE.plans.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name) + ' ($' + esc(p.priceMonthly) + '/mo)</option>').join('');
+    }
+
+    function renderAll(tel) {
+      if (!STATE) return;
+      const s = STATE;
+      document.getElementById('sb-panel-name').textContent = s.panelSettings.panelName;
+      document.getElementById('sb-node-name').textContent = s.panelSettings.hostname;
+      document.getElementById('hdr-exec-mode').textContent = 'mode: ' + s.panelSettings.execMode;
+      document.getElementById('nav-sites-count').textContent = String(s.sites.length);
+      document.getElementById('nav-svc-count').textContent = String(s.services.filter((x) => x.status === 'running').length) + '/' + String(s.services.length);
+      document.getElementById('nav-db-count').textContent = String(s.databases.length);
+      document.getElementById('nav-inv-count').textContent = String(s.invoices.filter((i) => i.status !== 'paid').length);
+      document.getElementById('nav-plg-count').textContent = String(s.plugins.filter((p) => p.installed).length);
+
+      const lic = s.portal.entitlement;
+      const licBadge = document.getElementById('nav-lic-badge');
+      licBadge.textContent = (lic.plan || 'community').toUpperCase();
+      licBadge.className = 'pill ' + (lic.valid ? 'ok' : 'warn');
+      document.getElementById('hdr-portal-status').textContent = s.portal.lastSyncAt ? ('Portal synced') : 'Portal: local';
+
+      if (tel) {
+        document.getElementById('telemetry-cards').innerHTML = [
+          { title: 'CPU Cores / Load', val: tel.cpu.cores + ' vCPU · ' + tel.cpu.load1m.toFixed(2), pct: Math.min(100, Math.round(tel.cpu.load1m * 25)), sub: tel.platform },
+          { title: 'Memory Usage', val: tel.memory.usedPct + '%', pct: tel.memory.usedPct, sub: tel.memory.usedMb + ' / ' + tel.memory.totalMb + ' MB' },
+          { title: 'Active Runtimes', val: tel.counts.servicesRunning + ' / ' + tel.counts.servicesTotal, pct: tel.counts.servicesTotal ? Math.round((tel.counts.servicesRunning / tel.counts.servicesTotal) * 100) : 0, sub: 'Managed PhoeniXServ processes' },
+          { title: 'Active Clients / Sites', val: tel.counts.tenants + ' clients · ' + tel.counts.sites + ' sites', pct: 100, sub: 'Uptime: ' + Math.round((tel.uptimeSec || 0) / 60) + 'm' }
+        ].map((c) => '<div class="card"><div class="muted">' + esc(c.title) + '</div><div class="metric-val">' + esc(c.val) + '</div><div class="bar"><span style="width:' + c.pct + '%"></span></div><div class="muted" style="margin-top:6px;">' + esc(c.sub) + '</div></div>').join('');
+      }
+
+      document.getElementById('overview-license-box').innerHTML =
+        '<div class="row"><span class="pill ' + (lic.valid ? 'ok' : 'warn') + '">Plan: ' + esc(lic.plan) + ' (' + (lic.valid ? 'verified' : 'unverified') + ')</span>' +
+        '<span class="pill ' + (lic.proPluginsEnabled ? 'pro' : '') + '">Pro Plugins: ' + (lic.proPluginsEnabled ? 'Unlocked' : 'Locked') + '</span></div>' +
+        '<div class="muted" style="margin-top:8px;">Portal Endpoint: <code>' + esc(s.portal.apiUrl) + '</code><br/>Max Sites: ' + esc(lic.maxDomains) + ' · Max Tenants: ' + esc(lic.maxTenants) + '</div>';
+
+      document.getElementById('overview-inventory-box').innerHTML =
+        '<div class="grid grid-2">' +
+        '<div><strong>' + s.databases.length + '</strong> Databases</div>' +
+        '<div><strong>' + s.ftpAccounts.length + '</strong> FTP Accounts</div>' +
+        '<div><strong>' + s.cronJobs.length + '</strong> Cron Jobs</div>' +
+        '<div><strong>' + s.backups.length + '</strong> Backups</div>' +
+        '<div><strong>' + s.firewallRules.length + '</strong> Firewall Rules</div>' +
+        '<div><strong>' + s.tickets.length + '</strong> Support Tickets</div>' +
+        '</div>';
+
+      document.getElementById('overview-audit-tbody').innerHTML = s.auditLogs.slice(0, 8).map((a) =>
+        '<tr><td>' + esc(a.createdAt.slice(0, 19).replace('T', ' ')) + '</td><td>' + esc(a.actor) + '</td><td><code>' + esc(a.action) + '</code></td><td>' + esc(a.target || '') + '</td></tr>'
+      ).join('');
+      document.getElementById('full-audit-tbody').innerHTML = s.auditLogs.map((a) =>
+        '<tr><td>' + esc(a.createdAt.slice(0, 19).replace('T', ' ')) + '</td><td>' + esc(a.actor) + '</td><td>' + esc(a.role) + '</td><td><code>' + esc(a.action) + '</code></td><td>' + esc(a.target || '') + '</td></tr>'
+      ).join('');
+
+      fillTenantSelect('site-tenant');
+      fillTenantSelect('db-tenant');
+      fillTenantSelect('ftp-tenant');
+      fillTenantSelect('ord-tenant');
+      fillTenantSelect('tkt-tenant');
+      fillPlanSelect('ten-plan');
+      fillPlanSelect('ord-plan');
+
+      document.getElementById('sites-tbody').innerHTML = s.sites.map((site) => {
+        const tenantName = (s.tenants.find((t) => t.id === site.tenantId) || {}).name || site.tenantId;
+        return '<tr>' +
+          '<td><strong>' + esc(site.domain) + '</strong><div class="muted">' + esc(site.docRoot) + '</div></td>' +
+          '<td>' + esc(tenantName) + '</td>' +
+          '<td>' + esc(site.webServer) + ' · ' + esc(site.runtimeType) + ' ' + esc(site.phpVersion || '') + '</td>' +
+          '<td>' + (site.sslEnabled ? '<span class="pill ok">HTTPS</span>' : '<span class="pill warn">HTTP</span>') + '</td>' +
+          '<td><span class="pill ' + (site.status === 'active' ? 'ok' : 'danger') + '">' + esc(site.status) + '</span></td>' +
+          '<td class="row">' +
+            '<button class="sm" onclick="issueSsl(\\'' + esc(site.id) + '\\')">SSL</button>' +
+            '<button class="sm" onclick="previewSiteVhost(\\'' + esc(site.id) + '\\')">Vhost</button>' +
+            '<button class="sm danger" onclick="deleteSite(\\'' + esc(site.id) + '\\')">Delete</button>' +
+          '</td></tr>';
+      }).join('');
+
+      document.getElementById('services-tbody').innerHTML = s.services.map((svc) => {
+        const opts = (svc.availableVersions || []).map((v) => {
+          const ver = typeof v === 'string' ? v : v.version;
+          return '<option value="' + esc(ver) + '"' + (ver === svc.installedVersion ? ' selected' : '') + '>' + esc(ver) + '</option>';
+        }).join('');
+        return '<tr>' +
+          '<td><strong>' + esc(svc.displayName || svc.app) + '</strong><div class="muted">' + esc(svc.category) + '</div></td>' +
+          '<td>' + esc(svc.installedVersion) + '</td>' +
+          '<td><div class="row"><select id="svc-ver-' + esc(svc.id) + '" style="width:110px;">' + opts + '</select><button class="sm" onclick="svcAction(\\'' + esc(svc.id) + '\\', \\'install\\')">Install</button></div></td>' +
+          '<td>:' + esc(svc.port || '-') + ' / ' + esc(svc.pid || '-') + '</td>' +
+          '<td><span class="pill ' + (svc.status === 'running' ? 'ok' : 'warn') + '">' + esc(svc.status) + '</span></td>' +
+          '<td class="row">' +
+            '<button class="sm success" onclick="svcAction(\\'' + esc(svc.id) + '\\', \\'start\\')">Start</button>' +
+            '<button class="sm warn" onclick="svcAction(\\'' + esc(svc.id) + '\\', \\'restart\\')">Restart</button>' +
+            '<button class="sm danger" onclick="svcAction(\\'' + esc(svc.id) + '\\', \\'stop\\')">Stop</button>' +
+          '</td></tr>';
+      }).join('');
+
+      document.getElementById('db-tbody').innerHTML = s.databases.map((d) =>
+        '<tr><td><strong>' + esc(d.name) + '</strong></td><td>' + esc(d.engine) + '</td><td>' + esc(d.username) + '</td><td>' + esc(d.port) + '</td><td><button class="sm danger" onclick="deleteDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
+      ).join('');
+
+      document.getElementById('ftp-tbody').innerHTML = s.ftpAccounts.map((f) =>
+        '<tr><td><strong>' + esc(f.username) + '</strong></td><td>' + esc(f.homeDir) + '</td><td>' + esc(f.quotaMb) + ' MB</td><td><span class="pill ok">' + esc(f.status) + '</span></td><td><button class="sm danger" onclick="deleteFtp(\\'' + esc(f.id) + '\\')">Del</button></td></tr>'
+      ).join('');
+
+      document.getElementById('cron-tbody').innerHTML = s.cronJobs.map((c) =>
+        '<tr><td><strong>' + esc(c.name) + '</strong><div class="muted"><code>' + esc(c.command) + '</code></div></td><td><code>' + esc(c.schedule) + '</code></td><td>' + esc(c.lastOutput || 'Never run') + '</td><td class="row"><button class="sm success" onclick="runCron(\\'' + esc(c.id) + '\\')">Run</button><button class="sm danger" onclick="deleteCron(\\'' + esc(c.id) + '\\')">Del</button></td></tr>'
+      ).join('');
+
+      document.getElementById('fw-tbody').innerHTML = s.firewallRules.map((r) =>
+        '<tr><td>' + esc(r.port) + '</td><td>' + esc(r.protocol) + '</td><td><span class="pill ' + (r.action === 'allow' ? 'ok' : 'danger') + '">' + esc(r.action) + '</span></td><td>' + esc(r.source) + '</td><td><button class="sm danger" onclick="deleteFw(\\'' + esc(r.id) + '\\')">Del</button></td></tr>'
+      ).join('');
+
+      document.getElementById('bkp-tbody').innerHTML = s.backups.map((b) =>
+        '<tr><td><strong>' + esc(b.label) + '</strong></td><td>' + esc(b.scope) + '</td><td>' + esc(Math.round((b.sizeKb || 0) / 1024)) + ' MB</td><td>' + esc(b.createdAt.slice(0, 10)) + '</td><td><button class="sm danger" onclick="deleteBkp(\\'' + esc(b.id) + '\\')">Del</button></td></tr>'
+      ).join('');
+
+      document.getElementById('plans-tbody').innerHTML = s.plans.map((p) =>
+        '<tr><td><strong>' + esc(p.name) + '</strong></td><td>$' + esc(p.priceMonthly) + '/mo</td><td>' + esc(p.maxSites) + ' sites / ' + esc(p.maxDatabases) + ' DBs / ' + esc(Math.round(p.diskQuotaMb / 1024)) + ' GB</td></tr>'
+      ).join('');
+
+      document.getElementById('tenants-tbody').innerHTML = s.tenants.map((t) =>
+        '<tr><td><strong>' + esc(t.name) + '</strong><div class="muted">' + esc(t.email) + '</div></td><td>' + esc(t.planId) + '</td><td><span class="pill ' + (t.status === 'active' ? 'ok' : 'danger') + '">' + esc(t.status) + '</span></td>' +
+        '<td><button class="sm ' + (t.status === 'active' ? 'warn' : 'success') + '" onclick="toggleTenant(\\'' + esc(t.id) + '\\', \\'' + (t.status === 'active' ? 'suspend' : 'unsuspend') + '\\')">' + (t.status === 'active' ? 'Suspend' : 'Unsuspend') + '</button></td></tr>'
+      ).join('');
+
+      document.getElementById('inv-tbody').innerHTML = s.invoices.map((i) =>
+        '<tr><td><strong>' + esc(i.number) + '</strong></td><td>' + esc(i.description) + '</td><td>$' + esc(i.total) + '</td><td><span class="pill ' + (i.status === 'paid' ? 'ok' : (i.status === 'overdue' ? 'danger' : 'warn')) + '">' + esc(i.status) + '</span></td>' +
+        '<td>' + (i.status !== 'paid' ? '<button class="sm success" onclick="payInvoice(\\'' + esc(i.id) + '\\')">Pay & Provision</button>' : '<span class="muted">Paid</span>') + '</td></tr>'
+      ).join('');
+
+      document.getElementById('tkt-tbody').innerHTML = s.tickets.map((t) =>
+        '<tr><td><strong>' + esc(t.subject) + '</strong></td><td>' + esc(t.department) + '</td><td><span class="pill ' + (t.status === 'closed' ? '' : (t.status === 'answered' ? 'ok' : 'warn')) + '">' + esc(t.status) + '</span></td><td>' + esc(t.messages.length) + '</td>' +
+        '<td><button class="sm" onclick="openTicketModal(\\'' + esc(t.id) + '\\')">Reply</button></td></tr>'
+      ).join('');
+
+      document.getElementById('plugins-tbody').innerHTML = s.plugins.map((p) => {
+        const tierClass = p.tier === 'free' ? 'ok' : 'pro';
+        return '<tr>' +
+          '<td><strong>' + esc(p.name) + '</strong><div class="muted">' + esc(p.description) + '</div></td>' +
+          '<td>' + esc(p.category) + '</td>' +
+          '<td><span class="pill ' + tierClass + '">' + esc(p.tier) + '</span></td>' +
+          '<td>' + esc(p.version) + '</td>' +
+          '<td><span class="pill ' + (p.enabled ? 'ok' : (p.installed ? 'warn' : '')) + '">' + (p.installed ? (p.enabled ? 'Enabled' : 'Disabled') : 'Available') + '</span></td>' +
+          '<td class="row">' +
+            (!p.installed
+              ? '<button class="sm primary" onclick="pluginAct(\\'' + esc(p.slug) + '\\', \\'install\\')">Install</button>'
+              : '<button class="sm" onclick="pluginAct(\\'' + esc(p.slug) + '\\', \\'toggle\\')">' + (p.enabled ? 'Disable' : 'Enable') + '</button><button class="sm danger" onclick="pluginAct(\\'' + esc(p.slug) + '\\', \\'uninstall\\')">Uninstall</button>') +
+          '</td></tr>';
+      }).join('');
+
+      document.getElementById('ptl-url').value = s.portal.apiUrl || '';
+      document.getElementById('ptl-key').value = s.portal.apiKey || '';
+      document.getElementById('ptl-lic').value = s.portal.licenseCode || '';
+
+      document.getElementById('set-panel-name').value = s.panelSettings.panelName;
+      document.getElementById('set-node-name').value = s.panelSettings.hostname;
+      document.getElementById('set-exec').value = s.panelSettings.execMode;
+      document.getElementById('set-ws').value = s.panelSettings.defaultWebServer;
+      document.getElementById('set-php').value = s.panelSettings.defaultPhpVersion;
+      document.getElementById('set-waf').checked = Boolean(s.panelSettings.wafEnabled);
+      document.getElementById('set-f2b').checked = Boolean(s.panelSettings.fail2banEnabled);
+    }
+
+    document.getElementById('form-add-site').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api('/api/hosting/sites', {
+          method: 'POST',
+          body: JSON.stringify({
+            domain: document.getElementById('site-domain').value,
+            tenantId: document.getElementById('site-tenant').value,
+            webServer: document.getElementById('site-webserver').value,
+            runtimeType: document.getElementById('site-runtime').value,
+            phpVersion: document.getElementById('site-php').value,
+            proxyTarget: document.getElementById('site-proxy').value,
+            sslEnabled: document.getElementById('site-ssl').value === '1',
+            forceHttps: document.getElementById('site-ssl').value === '1'
+          })
+        });
+        toast('Website deployed: ' + res.domain);
+        document.getElementById('site-domain').value = '';
+        await loadAll();
+      } catch (err) { toast(err.message); }
+    });
+
+    async function issueSsl(id) {
+      try {
+        await api('/api/hosting/sites/' + encodeURIComponent(id) + '/ssl', {
+          method: 'POST',
+          body: JSON.stringify({ issuer: 'letsencrypt', forceHttps: true })
+        });
+        toast('SSL certificate issued');
+        await loadAll();
+      } catch (err) { toast(err.message); }
+    }
+    async function deleteSite(id) {
+      try {
+        await api('/api/hosting/sites/' + encodeURIComponent(id), { method: 'DELETE' });
+        toast('Website deleted');
+        await loadAll();
+      } catch (err) { toast(err.message); }
+    }
+    function previewSiteVhost(id) {
+      const site = STATE.sites.find((x) => x.id === id);
+      if (!site) return;
+      openModal('VirtualHost (' + site.webServer + ') — ' + site.domain,
+        '<p class="muted">Document Root: <code>' + esc(site.docRoot) + '</code> | Runtime: <code>' + esc(site.runtimeType) + '</code></p>' +
+        '<pre># Generated vhost preview for ' + esc(site.domain) + ' (' + esc(site.webServer) + ')\\nserver_name ' + esc(site.domain) + ';\\nroot ' + esc(site.docRoot) + ';\\nssl: ' + (site.sslEnabled ? 'enabled' : 'disabled') + '</pre>'
+      );
+    }
+
+    async function syncServices() {
+      const r = await api('/api/services/sync', { method: 'POST' });
+      toast(r.ok ? 'Services synced from PhoeniXServ Portal' : 'Portal offline: kept cached versions');
+      await loadAll();
+    }
+    async function svcAction(id, action) {
+      try {
+        const verEl = document.getElementById('svc-ver-' + id);
+        await api('/api/services/' + encodeURIComponent(id) + '/' + action, {
+          method: 'POST',
+          body: JSON.stringify({ version: verEl ? verEl.value : undefined })
+        });
+        toast('Service ' + id + ': ' + action);
+        await loadAll();
+      } catch (err) { toast(err.message); }
+    }
+
+    document.getElementById('form-add-db').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api('/api/hosting/databases', {
+          method: 'POST',
+          body: JSON.stringify({
+            engine: document.getElementById('db-engine').value,
+            name: document.getElementById('db-name').value,
+            username: document.getElementById('db-user').value,
+            tenantId: document.getElementById('db-tenant').value
+          })
+        });
+        toast('DB created (' + res.name + '), generated pw: ' + res.generatedPassword);
+        document.getElementById('db-name').value = '';
+        await loadAll();
+      } catch (err) { toast(err.message); }
+    });
+    async function deleteDb(id) {
+      await api('/api/hosting/databases/' + encodeURIComponent(id), { method: 'DELETE' });
+      await loadAll();
+    }
+
+    document.getElementById('form-add-ftp').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/api/hosting/ftp', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: document.getElementById('ftp-user').value,
+            password: document.getElementById('ftp-pass').value,
+            quotaMb: Number(document.getElementById('ftp-quota').value),
+            tenantId: document.getElementById('ftp-tenant').value
+          })
+        });
+        toast('FTP account created');
+        await loadAll();
+      } catch (err) { toast(err.message); }
+    });
+    async function deleteFtp(id) {
+      await api('/api/hosting/ftp/' + encodeURIComponent(id), { method: 'DELETE' });
+      await loadAll();
+    }
+
+    async function loadFiles(relPath) {
+      if (typeof relPath === 'string') {
+        CURRENT_DIR = relPath;
+        document.getElementById('fm-path').value = relPath;
+      } else {
+        CURRENT_DIR = document.getElementById('fm-path').value.trim();
+      }
+      try {
+        const res = await api('/api/hosting/files?path=' + encodeURIComponent(CURRENT_DIR));
+        if (res.kind === 'file') {
+          EDITING_FILE = res.path;
+          document.getElementById('fm-editing-path').textContent = res.path;
+          document.getElementById('fm-editor').value = res.content || '';
+          document.getElementById('fm-editor-box').classList.remove('hidden');
+          return;
+        }
+        document.getElementById('fm-tbody').innerHTML = (res.entries || []).map((ent) => {
+          const next = CURRENT_DIR ? (CURRENT_DIR.replace(/\\/$/, '') + '/' + ent.name) : ent.name;
+          return '<tr>' +
+            '<td><a href="#" onclick="loadFiles(\\'' + esc(next) + '\\');return false;">' + (ent.kind === 'dir' ? '[DIR] ' : '') + esc(ent.name) + '</a></td>' +
+            '<td>' + esc(ent.kind) + '</td><td>' + esc(ent.size) + ' B</td>' +
+            '<td><button class="sm danger" onclick="fmDelete(\\'' + esc(next) + '\\')">Del</button></td></tr>';
+        }).join('');
+      } catch (err) { toast(err.message); }
+    }
+    function fmUp() {
+      const parts = CURRENT_DIR.split('/').filter(Boolean);
+      parts.pop();
+      loadFiles(parts.join('/'));
+    }
+    async function fmMkdir() {
+      const name = document.getElementById('fm-new-name').value.trim();
+      if (!name) return;
+      const p = CURRENT_DIR ? (CURRENT_DIR + '/' + name) : name;
+      await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: p, mkdir: true }) });
+      document.getElementById('fm-new-name').value = '';
+      loadFiles(CURRENT_DIR);
+    }
+    async function fmNewFile() {
+      const name = document.getElementById('fm-new-name').value.trim();
+      if (!name) return;
+      const p = CURRENT_DIR ? (CURRENT_DIR + '/' + name) : name;
+      await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: p, content: '' }) });
+      document.getElementById('fm-new-name').value = '';
+      loadFiles(CURRENT_DIR);
+    }
+    async function fmSaveFile() {
+      if (!EDITING_FILE) return;
+      await api('/api/hosting/files/write', {
+        method: 'POST',
+        body: JSON.stringify({ path: EDITING_FILE, content: document.getElementById('fm-editor').value })
+      });
+      toast('Saved ' + EDITING_FILE);
+    }
+    async function fmDelete(rel) {
+      await api('/api/hosting/files?path=' + encodeURIComponent(rel), { method: 'DELETE' });
+      loadFiles(CURRENT_DIR);
+    }
+
+    document.getElementById('form-add-cron').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/api/hosting/cron', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('cron-name').value,
+          schedule: document.getElementById('cron-sched').value,
+          command: document.getElementById('cron-cmd').value
+        })
+      });
+      await loadAll();
+    });
+    async function runCron(id) {
+      await api('/api/hosting/cron/' + encodeURIComponent(id) + '/run', { method: 'POST' });
+      await loadAll();
+    }
+    async function deleteCron(id) {
+      await api('/api/hosting/cron/' + encodeURIComponent(id), { method: 'DELETE' });
+      await loadAll();
+    }
+
+    document.getElementById('form-add-fw').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/api/security/firewall', {
+        method: 'POST',
+        body: JSON.stringify({
+          port: document.getElementById('fw-port').value,
+          protocol: document.getElementById('fw-proto').value,
+          action: document.getElementById('fw-action').value,
+          comment: document.getElementById('fw-comment').value
+        })
+      });
+      await loadAll();
+    });
+    async function deleteFw(id) {
+      await api('/api/security/firewall/' + encodeURIComponent(id), { method: 'DELETE' });
+      await loadAll();
+    }
+
+    document.getElementById('form-add-bkp').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/api/backups', {
+        method: 'POST',
+        body: JSON.stringify({
+          scope: document.getElementById('bkp-scope').value,
+          label: document.getElementById('bkp-label').value
+        })
+      });
+      toast('Backup snapshot created');
+      await loadAll();
+    });
+    async function deleteBkp(id) {
+      await api('/api/backups/' + encodeURIComponent(id), { method: 'DELETE' });
+      await loadAll();
+    }
+    function exportState() {
+      window.open('/api/export', '_blank');
+    }
+
+    document.getElementById('form-add-plan').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/api/billing/plans', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('plan-name').value,
+          priceMonthly: Number(document.getElementById('plan-price').value),
+          maxSites: Number(document.getElementById('plan-sites').value),
+          maxDatabases: Number(document.getElementById('plan-dbs').value)
+        })
+      });
+      await loadAll();
+    });
+
+    document.getElementById('form-add-tenant').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/api/billing/tenants', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: document.getElementById('ten-name').value,
+            email: document.getElementById('ten-email').value,
+            username: document.getElementById('ten-user').value,
+            password: document.getElementById('ten-pass').value,
+            planId: document.getElementById('ten-plan').value
+          })
+        });
+        toast('Tenant client created');
+        await loadAll();
+      } catch (err) { toast(err.message); }
+    });
+    async function toggleTenant(id, action) {
+      await api('/api/billing/tenants/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
+      await loadAll();
+    }
+
+    document.getElementById('form-add-order').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/api/billing/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          tenantId: document.getElementById('ord-tenant').value,
+          planId: document.getElementById('ord-plan').value,
+          domain: document.getElementById('ord-domain').value
+        })
+      });
+      toast('Order & invoice generated');
+      await loadAll();
+    });
+    async function payInvoice(id) {
+      const r = await api('/api/billing/invoices/' + encodeURIComponent(id) + '/pay', {
+        method: 'POST',
+        body: JSON.stringify({ paymentMethod: 'manual-admin' })
+      });
+      toast(r.provisionedSite ? ('Paid & provisioned ' + r.provisionedSite.domain) : 'Invoice paid');
+      await loadAll();
+    }
+    async function runLifecycle() {
+      const r = await api('/api/billing/run-lifecycle', { method: 'POST' });
+      toast('Lifecycle checked: suspended ' + (r.suspended || 0) + ' tenants');
+      await loadAll();
+    }
+
+    document.getElementById('form-add-ticket').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/api/billing/tickets', {
+        method: 'POST',
+        body: JSON.stringify({
+          tenantId: document.getElementById('tkt-tenant').value,
+          subject: document.getElementById('tkt-subject').value,
+          message: document.getElementById('tkt-msg').value
+        })
+      });
+      await loadAll();
+    });
+    function openTicketModal(id) {
+      const t = STATE.tickets.find((x) => x.id === id);
+      if (!t) return;
+      const thread = t.messages.map((m) => '<div class="card" style="margin-bottom:8px;"><strong>' + esc(m.sender) + ' (' + esc(m.role) + ')</strong><div class="muted">' + esc(m.createdAt) + '</div><div>' + esc(m.body) + '</div></div>').join('');
+      openModal('Ticket: ' + t.subject,
+        thread +
+        '<div class="grid" style="gap:8px;margin-top:10px;">' +
+        '<textarea id="tkt-reply-text" rows="3" placeholder="Reply message..."></textarea>' +
+        '<select id="tkt-reply-status"><option value="answered">Answered</option><option value="closed">Closed</option><option value="open">Open</option></select>' +
+        '<button class="primary" onclick="sendTicketReply(\\'' + esc(t.id) + '\\')">Send Reply</button></div>'
+      );
+    }
+    async function sendTicketReply(id) {
+      await api('/api/billing/tickets/' + encodeURIComponent(id) + '/reply', {
+        method: 'POST',
+        body: JSON.stringify({
+          message: document.getElementById('tkt-reply-text').value,
+          status: document.getElementById('tkt-reply-status').value
+        })
+      });
+      closeModal();
+      await loadAll();
+    }
+
+    async function syncPlugins() {
+      const r = await api('/api/plugins/sync', { method: 'POST' });
+      toast(r.ok ? 'Plugins synced from Portal' : 'Portal unreachable; kept local catalog');
+      await loadAll();
+    }
+    async function pluginAct(slug, action) {
+      try {
+        await api('/api/plugins/' + encodeURIComponent(slug) + '/' + action, { method: 'POST' });
+        toast('Plugin ' + slug + ': ' + action);
+        await loadAll();
+      } catch (err) { toast(err.message); }
+    }
+
+    document.getElementById('form-portal-cfg').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/api/portal/config', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          apiUrl: document.getElementById('ptl-url').value,
+          apiKey: document.getElementById('ptl-key').value,
+          licenseCode: document.getElementById('ptl-lic').value
+        })
+      });
+      toast('Portal config saved');
+      await loadAll();
+    });
+    async function pingPortal() {
+      const r = await api('/api/portal/ping', { method: 'POST' });
+      document.getElementById('ptl-result').textContent = JSON.stringify(r, null, 2);
+      toast(r.ok ? 'Portal reachable' : 'Portal unreachable');
+    }
+    async function verifyLicense() {
+      const r = await api('/api/portal/license/verify', { method: 'POST' });
+      const out = document.getElementById('ptl-result');
+      if (out) out.textContent = JSON.stringify(r, null, 2);
+      const ent = r.portal && r.portal.entitlement ? r.portal.entitlement : null;
+      toast('License verified: ' + (ent ? (ent.plan + (ent.valid ? ' (active)' : ' (unverified)')) : 'done'));
+      await loadAll();
+    }
+    async function requestActivation() {
+      const r = await api('/api/portal/license/request', {
+        method: 'POST',
+        body: JSON.stringify({ message: document.getElementById('ptl-req-msg').value })
+      });
+      document.getElementById('ptl-result').textContent = JSON.stringify(r, null, 2);
+      toast(r.ok ? 'Activation request sent' : 'Request failed');
+    }
+    async function sendHeartbeat() {
+      const r = await api('/api/portal/heartbeat', { method: 'POST' });
+      const out = document.getElementById('ptl-result');
+      if (out) out.textContent = JSON.stringify(r, null, 2);
+      toast(r.ok ? 'Heartbeat delivered to Portal' : 'Heartbeat failed');
+      await loadAll();
+    }
+    async function checkPanelUpdate() {
+      const r = await api('/api/portal/check-update', { method: 'POST' });
+      openModal('Cloud Panel Update Check', '<pre>' + esc(JSON.stringify(r, null, 2)) + '</pre>');
+    }
+
+    document.getElementById('form-panel-settings').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          panelName: document.getElementById('set-panel-name').value,
+          hostname: document.getElementById('set-node-name').value,
+          execMode: document.getElementById('set-exec').value,
+          defaultWebServer: document.getElementById('set-ws').value,
+          defaultPhpVersion: document.getElementById('set-php').value,
+          wafEnabled: document.getElementById('set-waf').checked,
+          fail2banEnabled: document.getElementById('set-f2b').checked
+        })
+      });
+      toast('Panel settings updated');
+      await loadAll();
+    });
+
+    loadAll().catch((e) => toast(e.message));
+  </script>
+</body>
+</html>`
+}
+
+export function renderClientDashboardPage(username: string, state: CloudState): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(state.panelSettings.panelName)} — Client Area</title>
+  <style>${SHARED_STYLES}</style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">C</div>
+        <div>
+          <div style="font-weight:700;">Client Cloud Panel</div>
+          <div class="muted">${escapeHtml(state.panelSettings.panelName)}</div>
+        </div>
+      </div>
+
+      <nav class="nav" id="client-nav">
+        <button class="active" data-tab="overview">Account Overview</button>
+        <button data-tab="sites">My Websites & SSL</button>
+        <button data-tab="databases">Databases & FTP</button>
+        <button data-tab="billing">Orders, Invoices & Tickets</button>
+      </nav>
+
+      <div style="margin-top:auto; border-top:1px solid var(--border); padding-top:12px;">
+        <div class="muted">Client: <strong>${escapeHtml(username)}</strong></div>
+        <div class="row" style="margin-top:8px;">
+          <button class="sm" onclick="loadClientAll()">Refresh</button>
+          <button class="sm danger" id="btn-client-logout">Logout</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h2 style="margin:0;">cPanel + WHMCS Client Area</h2>
+          <div class="muted">Self-service domains, SSL, databases, billing & support</div>
+        </div>
+        <span class="pill ok" id="client-status-pill">active</span>
+      </div>
+
+      <section class="c-tab" id="ctab-overview">
+        <div class="grid grid-3" id="client-quota-cards"></div>
+      </section>
+
+      <section class="c-tab hidden" id="ctab-sites">
+        <div class="card" style="margin-bottom:14px;">
+          <h3>Add Website</h3>
+          <form id="cform-site" class="form-grid">
+            <div class="field"><label>Domain</label><input id="csite-domain" placeholder="myshop.com" required /></div>
+            <div class="field"><label>Web Server</label><select id="csite-ws"><option value="nginx">Nginx</option><option value="caddy">Caddy</option><option value="apache">Apache</option></select></div>
+            <div class="field"><label>PHP Version</label><input id="csite-php" value="8.3" /></div>
+            <div><button type="submit" class="primary">Deploy Site</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <h3>My Websites</h3>
+          <table><thead><tr><th>Domain</th><th>Stack</th><th>SSL</th><th>Status</th><th>Actions</th></tr></thead><tbody id="csites-tbody"></tbody></table>
+        </div>
+      </section>
+
+      <section class="c-tab hidden" id="ctab-databases">
+        <div class="grid grid-2">
+          <div class="card">
+            <h3>My Databases</h3>
+            <form id="cform-db" class="form-grid" style="margin-bottom:10px;">
+              <div class="field"><label>Engine</label><select id="cdb-engine"><option value="mysql">MySQL</option><option value="postgresql">PostgreSQL</option><option value="redis">Redis</option></select></div>
+              <div class="field"><label>DB Name</label><input id="cdb-name" placeholder="shop_db" required /></div>
+              <div><button type="submit" class="primary">Create DB</button></div>
+            </form>
+            <table><thead><tr><th>Name</th><th>Engine</th><th>Port</th><th></th></tr></thead><tbody id="cdb-tbody"></tbody></table>
+          </div>
+          <div class="card">
+            <h3>My FTP Accounts</h3>
+            <form id="cform-ftp" class="form-grid" style="margin-bottom:10px;">
+              <div class="field"><label>Username</label><input id="cftp-user" placeholder="cftp" required /></div>
+              <div class="field"><label>Password</label><input id="cftp-pass" type="password" value="ftp12345" required /></div>
+              <div><button type="submit" class="primary">Create FTP</button></div>
+            </form>
+            <table><thead><tr><th>Username</th><th>Home</th><th></th></tr></thead><tbody id="cftp-tbody"></tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="c-tab hidden" id="ctab-billing">
+        <div class="grid grid-2" style="margin-bottom:14px;">
+          <div class="card">
+            <h3>Order Additional Hosting</h3>
+            <form id="cform-order" class="form-grid" style="margin-bottom:12px;">
+              <div class="field"><label>Plan</label><select id="cord-plan"></select></div>
+              <div class="field"><label>Domain</label><input id="cord-domain" placeholder="brandnew.io" required /></div>
+              <div><button type="submit" class="primary">Order Now</button></div>
+            </form>
+            <table><thead><tr><th>Invoice</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="cinv-tbody"></tbody></table>
+          </div>
+          <div class="card">
+            <h3>Support Tickets</h3>
+            <form id="cform-tkt" class="form-grid" style="margin-bottom:12px;">
+              <div class="field"><label>Subject</label><input id="ctkt-sub" placeholder="Need help" required /></div>
+              <div class="field"><label>Message</label><input id="ctkt-msg" placeholder="Describe your issue" required /></div>
+              <div><button type="submit" class="primary">Submit Ticket</button></div>
+            </form>
+            <table><thead><tr><th>Subject</th><th>Status</th><th>Messages</th></tr></thead><tbody id="ctkt-tbody"></tbody></table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="ctoast"></div>
+
+  <script>
+    let CSTATE = null;
+    function esc(v) {
+      return String(v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+    }
+    function ctoast(msg) {
+      const el = document.getElementById('ctoast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(window.__ct);
+      window.__ct = setTimeout(() => { el.style.display = 'none'; }, 3500);
+    }
+    async function capi(url, opts = {}) {
+      const res = await fetch(url, { headers: { 'content-type': 'application/json', ...(opts.headers || {}) }, ...opts });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Error');
+      return data;
+    }
+    document.querySelectorAll('#client-nav button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#client-nav button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.querySelectorAll('.c-tab').forEach((t) => t.classList.toggle('hidden', t.id !== 'ctab-' + btn.dataset.tab));
+      });
+    });
+    document.getElementById('btn-client-logout').addEventListener('click', async () => {
+      await capi('/api/auth/logout', { method: 'POST' });
+      window.location.href = '/login';
+    });
+
+    async function loadClientAll() {
+      CSTATE = await capi('/api/state');
+      const ten = CSTATE.tenants[0] || {};
+      const plan = CSTATE.plans.find((p) => p.id === ten.planId) || { name: 'Standard', maxSites: 5, maxDatabases: 5, maxFtp: 5 };
+      const stPill = document.getElementById('client-status-pill');
+      stPill.textContent = ten.status || 'active';
+      stPill.className = 'pill ' + (ten.status === 'active' ? 'ok' : 'danger');
+
+      document.getElementById('client-quota-cards').innerHTML =
+        '<div class="card"><div class="muted">Active Plan</div><div class="metric-val">' + esc(plan.name) + '</div><div class="muted">' + esc(ten.email || '') + '</div></div>' +
+        '<div class="card"><div class="muted">Websites Used</div><div class="metric-val">' + CSTATE.sites.length + ' / ' + esc(plan.maxSites) + '</div></div>' +
+        '<div class="card"><div class="muted">Databases Used</div><div class="metric-val">' + CSTATE.databases.length + ' / ' + esc(plan.maxDatabases) + '</div></div>';
+
+      document.getElementById('cord-plan').innerHTML = CSTATE.plans.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name) + ' ($' + esc(p.priceMonthly) + '/mo)</option>').join('');
+
+      document.getElementById('csites-tbody').innerHTML = CSTATE.sites.map((s) =>
+        '<tr><td><strong>' + esc(s.domain) + '</strong></td><td>' + esc(s.webServer) + '</td><td>' + (s.sslEnabled ? '<span class="pill ok">SSL</span>' : '<span class="pill warn">No SSL</span>') + '</td><td>' + esc(s.status) + '</td><td><button class="sm" onclick="cIssueSsl(\\'' + esc(s.id) + '\\')">SSL</button> <button class="sm danger" onclick="cDelSite(\\'' + esc(s.id) + '\\')">Del</button></td></tr>'
+      ).join('');
+      document.getElementById('cdb-tbody').innerHTML = CSTATE.databases.map((d) =>
+        '<tr><td>' + esc(d.name) + '</td><td>' + esc(d.engine) + '</td><td>' + esc(d.port) + '</td><td><button class="sm danger" onclick="cDelDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
+      ).join('');
+      document.getElementById('cftp-tbody').innerHTML = CSTATE.ftpAccounts.map((f) =>
+        '<tr><td>' + esc(f.username) + '</td><td>' + esc(f.homeDir) + '</td><td><button class="sm danger" onclick="cDelFtp(\\'' + esc(f.id) + '\\')">Del</button></td></tr>'
+      ).join('');
+      document.getElementById('cinv-tbody').innerHTML = CSTATE.invoices.map((i) =>
+        '<tr><td><strong>' + esc(i.number) + '</strong><div class="muted">' + esc(i.description) + '</div></td><td>$' + esc(i.total) + '</td><td><span class="pill ' + (i.status === 'paid' ? 'ok' : 'warn') + '">' + esc(i.status) + '</span></td><td>' + (i.status !== 'paid' ? '<button class="sm success" onclick="cPay(\\'' + esc(i.id) + '\\')">Pay Now</button>' : 'Paid') + '</td></tr>'
+      ).join('');
+      document.getElementById('ctkt-tbody').innerHTML = CSTATE.tickets.map((t) =>
+        '<tr><td>' + esc(t.subject) + '</td><td>' + esc(t.status) + '</td><td>' + esc(t.messages.length) + '</td></tr>'
+      ).join('');
+    }
+
+    document.getElementById('cform-site').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await capi('/api/hosting/sites', {
+          method: 'POST',
+          body: JSON.stringify({
+            domain: document.getElementById('csite-domain').value,
+            webServer: document.getElementById('csite-ws').value,
+            phpVersion: document.getElementById('csite-php').value,
+            sslEnabled: true,
+            forceHttps: true
+          })
+        });
+        ctoast('Website created');
+        await loadClientAll();
+      } catch (err) { ctoast(err.message); }
+    });
+    async function cIssueSsl(id) { await capi('/api/hosting/sites/' + encodeURIComponent(id) + '/ssl', { method: 'POST', body: JSON.stringify({}) }); await loadClientAll(); }
+    async function cDelSite(id) { await capi('/api/hosting/sites/' + encodeURIComponent(id), { method: 'DELETE' }); await loadClientAll(); }
+
+    document.getElementById('cform-db').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await capi('/api/hosting/databases', { method: 'POST', body: JSON.stringify({ engine: document.getElementById('cdb-engine').value, name: document.getElementById('cdb-name').value }) });
+        await loadClientAll();
+      } catch (err) { ctoast(err.message); }
+    });
+    async function cDelDb(id) { await capi('/api/hosting/databases/' + encodeURIComponent(id), { method: 'DELETE' }); await loadClientAll(); }
+
+    document.getElementById('cform-ftp').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await capi('/api/hosting/ftp', { method: 'POST', body: JSON.stringify({ username: document.getElementById('cftp-user').value, password: document.getElementById('cftp-pass').value }) });
+        await loadClientAll();
+      } catch (err) { ctoast(err.message); }
+    });
+    async function cDelFtp(id) { await capi('/api/hosting/ftp/' + encodeURIComponent(id), { method: 'DELETE' }); await loadClientAll(); }
+
+    document.getElementById('cform-order').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await capi('/api/billing/orders', { method: 'POST', body: JSON.stringify({ planId: document.getElementById('cord-plan').value, domain: document.getElementById('cord-domain').value }) });
+        ctoast('Order created with invoice');
+        await loadClientAll();
+      } catch (err) { ctoast(err.message); }
+    });
+    async function cPay(id) {
+      const r = await capi('/api/billing/invoices/' + encodeURIComponent(id) + '/pay', { method: 'POST', body: JSON.stringify({ paymentMethod: 'client-portal' }) });
+      ctoast(r.provisionedSite ? ('Provisioned ' + r.provisionedSite.domain) : 'Invoice paid');
+      await loadClientAll();
+    }
+    document.getElementById('cform-tkt').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await capi('/api/billing/tickets', { method: 'POST', body: JSON.stringify({ subject: document.getElementById('ctkt-sub').value, message: document.getElementById('ctkt-msg').value }) });
+      await loadClientAll();
+    });
+
+    loadClientAll().catch((e) => ctoast(e.message));
+  </script>
+</body>
+</html>`
+}
