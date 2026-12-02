@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
-import type { CloudState, ManagedServiceItem } from '../types'
+import { join } from 'node:path'
+import type { CloudState, InstalledCloudPlugin, ManagedServiceItem } from '../types'
 
 export function compareCloudSemver(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split(/[.-]/).map((n) => parseInt(n, 10) || 0)
@@ -425,43 +428,212 @@ export async function syncPluginsFromPortal(state: CloudState) {
   const res = await portalFetch(state, '/api/cloud/plugins', { method: 'GET' })
   let added = 0
   let updated = 0
+  let autoUpdated = 0
+  const now = new Date().toISOString()
   if (res.ok && Array.isArray(res.data?.data)) {
     const incoming = res.data.data as Array<{
-      id: string
+      id?: string
       slug: string
       name: string
       category: string
       version: string
-      tier: 'free' | 'pro' | 'enterprise'
-      description: string
+      tier?: 'free' | 'pro' | 'enterprise'
+      description?: string
+      author?: string
+      downloadUrl?: string
+      checksumSha256?: string
+      config?: Record<string, unknown>
     }>
     for (const item of incoming) {
+      if (!item?.slug) continue
       const existing = state.plugins.find((p) => p.slug === item.slug)
+      const incomingVersion = item.version || '1.0.0'
       if (existing) {
-        existing.name = item.name
-        existing.category = item.category
-        existing.version = item.version
-        existing.tier = item.tier
-        existing.description = item.description
+        existing.name = item.name || existing.name
+        existing.category = item.category || existing.category
+        existing.tier = item.tier || existing.tier
+        existing.description = item.description || existing.description
+        if (item.author) existing.author = item.author
+        if (item.downloadUrl) existing.downloadUrl = item.downloadUrl
+        if (item.checksumSha256) existing.checksumSha256 = item.checksumSha256
+        existing.source = 'portal'
+        existing.lastSyncedAt = now
+        existing.latestVersion = incomingVersion
+        if (!existing.installed) {
+          existing.version = incomingVersion
+          existing.updateAvailable = false
+        } else {
+          existing.updateAvailable = compareCloudSemver(incomingVersion, existing.version) > 0
+          if (
+            state.panelSettings.autoUpdatePlugins &&
+            existing.updateAvailable &&
+            existing.enabled &&
+            (existing.tier === 'free' || state.portal.entitlement.proPluginsEnabled)
+          ) {
+            existing.version = incomingVersion
+            existing.updateAvailable = false
+            autoUpdated++
+          }
+        }
         updated++
       } else {
         state.plugins.push({
-          id: item.id,
+          id: item.id || `cp-${item.slug}`,
           slug: item.slug,
-          name: item.name,
-          category: item.category,
-          version: item.version,
-          tier: item.tier,
-          description: item.description,
+          name: item.name || item.slug,
+          category: item.category || 'utility',
+          version: incomingVersion,
+          latestVersion: incomingVersion,
+          updateAvailable: false,
+          tier: item.tier || 'free',
+          description: item.description || 'Portal cloud plugin',
+          author: item.author || 'PhoeniXServ Portal',
+          source: 'portal',
+          downloadUrl: item.downloadUrl,
+          checksumSha256: item.checksumSha256,
+          lastSyncedAt: now,
           installed: false,
           enabled: false,
-          config: {}
+          config: item.config || {}
         })
         added++
       }
     }
   }
-  return { ...res, added, updated }
+  return { ...res, added, updated, autoUpdated }
+}
+
+export async function downloadPluginFromPortal(
+  state: CloudState,
+  plugin: InstalledCloudPlugin,
+  workspaceRoot: string
+): Promise<{
+  ok: boolean
+  source: 'portal' | 'url' | 'local-manifest'
+  artifactPath: string
+  sha256: string
+  version: string
+  message?: string
+}> {
+  const pluginDir = join(workspaceRoot, 'plugins', plugin.slug)
+  mkdirSync(pluginDir, { recursive: true })
+  const manifestPath = join(pluginDir, 'manifest.json')
+  const now = new Date().toISOString()
+
+  let downloadSource: 'portal' | 'url' | 'local-manifest' = 'local-manifest'
+  let payloadData: Record<string, unknown> | null = null
+  let packageRaw: string | null = null
+
+  // 1. Try direct downloadUrl if configured (e.g. CDN or Portal bundle URL)
+  if (plugin.downloadUrl && /^https?:\/\//i.test(plugin.downloadUrl)) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8000)
+    try {
+      const res = await fetch(plugin.downloadUrl, {
+        signal: controller.signal,
+        headers: headersFor(state.portal.apiKey || '')
+      })
+      if (res.ok) {
+        packageRaw = await res.text()
+        downloadSource = 'url'
+      }
+    } catch {
+      // fall through to portal API
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  // 2. Try Portal Cloud Plugin Download / Detail API
+  if (!packageRaw) {
+    const dlRes = await portalFetch(
+      state,
+      `/api/cloud/plugins/${encodeURIComponent(plugin.slug)}/download`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          nodeUuid: state.portal.nodeUuid,
+          license: state.portal.licenseCode || undefined,
+          version: plugin.latestVersion || plugin.version
+        })
+      }
+    )
+    if (dlRes.ok && dlRes.data?.data) {
+      payloadData = dlRes.data.data
+      downloadSource = 'portal'
+      if (typeof dlRes.data.data.bundle === 'string') {
+        packageRaw = dlRes.data.data.bundle
+      } else {
+        packageRaw = JSON.stringify(dlRes.data.data, null, 2)
+      }
+    } else {
+      const infoRes = await portalFetch(state, `/api/cloud/plugins/${encodeURIComponent(plugin.slug)}`, {
+        method: 'GET'
+      })
+      if (infoRes.ok && infoRes.data?.data) {
+        payloadData = infoRes.data.data
+        downloadSource = 'portal'
+        packageRaw = JSON.stringify(infoRes.data.data, null, 2)
+      }
+    }
+  }
+
+  if (packageRaw && plugin.checksumSha256) {
+    const actualSha = createHash('sha256').update(packageRaw).digest('hex')
+    if (actualSha.toLowerCase() !== plugin.checksumSha256.toLowerCase()) {
+      return {
+        ok: false,
+        source: downloadSource,
+        artifactPath: manifestPath,
+        sha256: actualSha,
+        version: plugin.latestVersion || plugin.version,
+        message: 'Plugin package SHA-256 checksum mismatch'
+      }
+    }
+  }
+
+  const resolvedVersion = String(
+    payloadData?.version || plugin.latestVersion || plugin.version
+  )
+
+  const manifestObj = {
+    id: plugin.id,
+    slug: plugin.slug,
+    name: plugin.name,
+    category: plugin.category,
+    version: resolvedVersion,
+    tier: plugin.tier,
+    source: downloadSource,
+    portalApiUrl: state.portal.apiUrl,
+    downloadedAt: now,
+    config: plugin.config || {},
+    payload: payloadData || undefined
+  }
+  const manifestJson = JSON.stringify(manifestObj, null, 2)
+  writeFileSync(manifestPath, manifestJson, 'utf8')
+
+  if (packageRaw && downloadSource !== 'local-manifest') {
+    writeFileSync(join(pluginDir, 'package.bundle'), packageRaw, 'utf8')
+  }
+
+  const sha256 = createHash('sha256').update(packageRaw || manifestJson).digest('hex')
+  plugin.version = resolvedVersion
+  plugin.latestVersion = resolvedVersion
+  plugin.updateAvailable = false
+  plugin.artifactPath = manifestPath
+  plugin.checksumSha256 = plugin.checksumSha256 || sha256
+  if (downloadSource !== 'local-manifest') {
+    plugin.source = 'portal'
+  }
+  plugin.lastSyncedAt = now
+
+  return {
+    ok: true,
+    source: downloadSource,
+    artifactPath: manifestPath,
+    sha256,
+    version: resolvedVersion
+  }
 }
 
 export async function sendNodeHeartbeatToPortal(state: CloudState) {
@@ -571,7 +743,12 @@ export async function autoSyncAllWithPortal(state: CloudState) {
     },
     license: state.portal.entitlement,
     catalog: catalogRes,
-    plugins: { added: pluginsRes.added, updated: pluginsRes.updated, total: state.plugins.length },
+    plugins: {
+      added: pluginsRes.added,
+      updated: pluginsRes.updated,
+      autoUpdated: pluginsRes.autoUpdated || 0,
+      total: state.plugins.length
+    },
     heartbeatOk: hbRes.ok
   }
 }

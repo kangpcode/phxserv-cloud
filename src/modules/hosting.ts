@@ -97,7 +97,10 @@ export const hostingModule: CloudModule = {
 
       const tenantId = resolveTenantScope(ctx, body.tenantId)
       const tenant = ctx.state.tenants.find((t) => t.id === tenantId)
-      const plan = ctx.state.plans.find((p) => p.id === tenant?.planId)
+      const plan =
+        ctx.state.panelSettings.panelMode === 'business'
+          ? ctx.state.plans.find((p) => p.id === tenant?.planId)
+          : undefined
       const tenantSiteCount = ctx.state.sites.filter((s) => s.tenantId === tenantId).length
       if (plan && tenantSiteCount >= plan.maxSites) {
         return json({ message: `Plan limit reached (max ${plan.maxSites} sites)` }, 403)
@@ -311,7 +314,10 @@ export const hostingModule: CloudModule = {
       if (!body.name?.trim()) return json({ message: 'Database name required' }, 400)
       const tenantId = resolveTenantScope(ctx, body.tenantId)
       const tenant = ctx.state.tenants.find((t) => t.id === tenantId)
-      const plan = ctx.state.plans.find((p) => p.id === tenant?.planId)
+      const plan =
+        ctx.state.panelSettings.panelMode === 'business'
+          ? ctx.state.plans.find((p) => p.id === tenant?.planId)
+          : undefined
       if (plan && ctx.state.databases.filter((d) => d.tenantId === tenantId).length >= plan.maxDatabases) {
         return json({ message: `Plan limit reached (max ${plan.maxDatabases} databases)` }, 403)
       }
@@ -409,10 +415,37 @@ export const hostingModule: CloudModule = {
     if (ctx.pathname.startsWith('/api/hosting/files')) {
       const err = requireAuth(ctx)
       if (err) return err
-      const scopeRoot =
-        ctx.session!.role === 'admin'
-          ? join(ctx.workspaceRoot, 'sites')
-          : join(ctx.workspaceRoot, 'sites', ctx.session!.tenantId || 'ten_demo')
+      let scopeRoot = join(ctx.workspaceRoot, 'sites', ctx.session!.tenantId || 'ten_demo')
+      if (ctx.session!.role === 'admin') {
+        scopeRoot = join(ctx.workspaceRoot, 'sites')
+      } else if (ctx.session!.role === 'reseller') {
+        const reqTenant = ctx.url.searchParams.get('tenantId')?.trim()
+        const resolvedTenant = resolveTenantScope(ctx, reqTenant)
+        if (!resolvedTenant || !canAccessTenant(ctx, resolvedTenant)) {
+          return json({ message: 'No accessible tenant directory for reseller' }, 403)
+        }
+        scopeRoot = join(ctx.workspaceRoot, 'sites', resolvedTenant)
+      }
+
+      if (ctx.pathname === '/api/hosting/files/download' && ctx.request.method === 'GET') {
+        const rel = ctx.url.searchParams.get('path') || ''
+        if (!rel.trim()) return json({ message: 'File path required' }, 400)
+        try {
+          const target = resolveSafeSubpath(scopeRoot, rel)
+          const st = statSync(target)
+          if (!st.isFile()) return json({ message: 'Path is not a file' }, 400)
+          const name = rel.split('/').pop() || 'file.txt'
+          return new Response(readFileSync(target), {
+            status: 200,
+            headers: {
+              'content-type': 'application/octet-stream',
+              'content-disposition': `attachment; filename="${name.replaceAll('"', '')}"`
+            }
+          })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Download failed' }, 400)
+        }
+      }
 
       if (ctx.pathname === '/api/hosting/files' && ctx.request.method === 'GET') {
         const rel = ctx.url.searchParams.get('path') || ''

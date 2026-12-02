@@ -49,10 +49,41 @@ export function requireAdmin(ctx: CloudRequestContext): Response | null {
   return null
 }
 
+export function requireAdminOrReseller(ctx: CloudRequestContext): Response | null {
+  if (!ctx.session) return json({ message: 'Authentication required' }, 401)
+  if (ctx.session.role !== 'admin' && ctx.session.role !== 'reseller') {
+    return json({ message: 'Admin or Reseller access required' }, 403)
+  }
+  return null
+}
+
+export function requireBusinessMode(ctx: CloudRequestContext): Response | null {
+  if (ctx.state.panelSettings.panelMode === 'individual') {
+    return json(
+      {
+        message:
+          'WHMCS billing, reseller, and multi-tenant features are disabled in Individual Server Mode. Switch to Business Mode in Settings to enable them.'
+      },
+      403
+    )
+  }
+  return null
+}
+
 export function resolveTenantScope(ctx: CloudRequestContext, requestedTenantId?: string): string {
   if (!ctx.session) return ''
   if (ctx.session.role === 'admin') {
+    if (ctx.state.panelSettings.panelMode === 'individual') {
+      return requestedTenantId?.trim() || ctx.state.tenants[0]?.id || 'ten_personal'
+    }
     return requestedTenantId?.trim() || ctx.state.tenants[0]?.id || 'ten_demo'
+  }
+  if (ctx.session.role === 'reseller') {
+    const req = requestedTenantId?.trim()
+    if (req && ctx.state.tenants.some((t) => t.id === req && t.resellerId === ctx.session!.resellerId)) {
+      return req
+    }
+    return ctx.state.tenants.find((t) => t.resellerId === ctx.session!.resellerId)?.id || ''
   }
   return ctx.session.tenantId || ''
 }
@@ -60,6 +91,9 @@ export function resolveTenantScope(ctx: CloudRequestContext, requestedTenantId?:
 export function canAccessTenant(ctx: CloudRequestContext, tenantId: string): boolean {
   if (!ctx.session) return false
   if (ctx.session.role === 'admin') return true
+  if (ctx.session.role === 'reseller') {
+    return ctx.state.tenants.some((t) => t.id === tenantId && t.resellerId === ctx.session!.resellerId)
+  }
   return ctx.session.tenantId === tenantId
 }
 

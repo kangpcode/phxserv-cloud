@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { dirname, resolve } from 'node:path'
-import type { CloudEnv, CloudState } from '../types'
+import type { CloudEnv, CloudState, PanelMode } from '../types'
 import { hashPassword, randomId } from './auth'
 
 export function createSeedCloudState(env: CloudEnv = {}): CloudState {
@@ -10,20 +10,29 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
   const adminPass = env.CLOUD_ADMIN_PASS?.trim() || 'phxcloud123'
   const nodeUuid = env.CLOUD_NODE_UUID?.trim() || randomId('node_', 8)
   const execMode = env.CLOUD_EXEC_MODE === 'systemd' ? 'systemd' : 'dry-run'
+  const panelMode: PanelMode =
+    env.CLOUD_MODE?.trim().toLowerCase() === 'individual' ? 'individual' : 'business'
+  const isIndividual = panelMode === 'individual'
+  const primaryTenantId = isIndividual ? 'ten_personal' : 'ten_demo'
 
   return {
-    version: 1,
+    version: 2,
     panelSettings: {
       panelName: 'PhoeniXServ Cloud',
       hostname: os.hostname() || 'cloud-node-01.phxserv.local',
-      panelVersion: '1.1.2',
+      panelVersion: '1.2.0',
+      panelMode,
+      setupCompleted: true,
+      allowClientRegistration: !isIndividual,
       execMode,
       defaultWebServer: 'nginx',
       defaultPhpVersion: '8.3',
       wafEnabled: true,
       fail2banEnabled: true,
       autoSyncCatalog: true,
-      autoAddNewVersions: true
+      autoAddNewVersions: true,
+      autoUpdatePlugins: false,
+      resellerDefaultCommissionPct: 15
     },
     portal: {
       apiUrl: (env.PHOENIXSERV_API_URL || 'https://portal-phxserv.vercel.app').replace(/\/+$/, ''),
@@ -33,33 +42,84 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
       entitlement: {
         valid: false,
         plan: 'community',
-        maxTenants: 10,
+        maxTenants: isIndividual ? 1 : 10,
         maxDomains: 25,
         proPluginsEnabled: false,
-        whmcsBillingEnabled: true
+        whmcsBillingEnabled: !isIndividual
       }
     },
-    users: [
-      {
-        id: 'usr_admin',
-        username: adminUser,
-        email: 'admin@phxserv.local',
-        passwordHash: hashPassword(adminPass),
-        role: 'admin',
-        active: true,
-        createdAt: now
-      },
-      {
-        id: 'usr_demo_client',
-        username: 'client1',
-        email: 'client1@example.com',
-        passwordHash: hashPassword('client123'),
-        role: 'client',
-        tenantId: 'ten_demo',
-        active: true,
-        createdAt: now
-      }
-    ],
+    users: isIndividual
+      ? [
+          {
+            id: 'usr_admin',
+            username: adminUser,
+            email: 'admin@phxserv.local',
+            fullName: 'Server Owner',
+            passwordHash: hashPassword(adminPass),
+            role: 'admin',
+            active: true,
+            createdAt: now
+          }
+        ]
+      : [
+          {
+            id: 'usr_admin',
+            username: adminUser,
+            email: 'admin@phxserv.local',
+            fullName: 'Root Administrator',
+            passwordHash: hashPassword(adminPass),
+            role: 'admin',
+            active: true,
+            createdAt: now
+          },
+          {
+            id: 'usr_demo_reseller',
+            username: 'reseller1',
+            email: 'reseller1@example.com',
+            fullName: 'Partner Cloud Reseller',
+            company: 'Garuda Cloud Partners',
+            passwordHash: hashPassword('reseller123'),
+            role: 'reseller',
+            resellerId: 'res_demo',
+            active: true,
+            createdAt: now
+          },
+          {
+            id: 'usr_demo_client',
+            username: 'client1',
+            email: 'client1@example.com',
+            fullName: 'Demo Client Studio',
+            company: 'Nusantara Dev',
+            passwordHash: hashPassword('client123'),
+            role: 'client',
+            tenantId: 'ten_demo',
+            active: true,
+            createdAt: now
+          }
+        ],
+    resellers: isIndividual
+      ? []
+      : [
+          {
+            id: 'res_demo',
+            userId: 'usr_demo_reseller',
+            name: 'Garuda Cloud Partners',
+            email: 'reseller1@example.com',
+            company: 'Garuda Cloud Partners',
+            brandName: 'GarudaHost Cloud',
+            supportEmail: 'support@garudahost.test',
+            nameservers: ['ns1.garudahost.test', 'ns2.garudahost.test'],
+            maxClients: 25,
+            maxSites: 100,
+            maxDiskMb: 204800,
+            maxBandwidthGb: 5000,
+            commissionPct: 15,
+            walletBalance: 120,
+            status: 'active',
+            createdAt: now,
+            updatedAt: now
+          }
+        ],
     services: [
       {
         id: 'svc_nginx',
@@ -302,78 +362,98 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
         updatedAt: now
       }
     ],
-    plans: [
-      {
-        id: 'plan_starter',
-        name: 'Starter Cloud',
-        slug: 'starter',
-        priceMonthly: 5,
-        currency: 'USD',
-        diskQuotaMb: 10240,
-        bandwidthGb: 500,
-        maxSites: 3,
-        maxDatabases: 3,
-        maxFtp: 3,
-        allowSsl: true,
-        allowCron: true,
-        active: true
-      },
-      {
-        id: 'plan_business',
-        name: 'Business NVMe',
-        slug: 'business',
-        priceMonthly: 15,
-        currency: 'USD',
-        diskQuotaMb: 51200,
-        bandwidthGb: 2000,
-        maxSites: 20,
-        maxDatabases: 20,
-        maxFtp: 20,
-        allowSsl: true,
-        allowCron: true,
-        active: true
-      },
-      {
-        id: 'plan_agency',
-        name: 'Agency Dedicated',
-        slug: 'agency',
-        priceMonthly: 45,
-        currency: 'USD',
-        diskQuotaMb: 204800,
-        bandwidthGb: 10000,
-        maxSites: 100,
-        maxDatabases: 100,
-        maxFtp: 100,
-        allowSsl: true,
-        allowCron: true,
-        active: true
-      }
-    ],
-    tenants: [
-      {
-        id: 'ten_demo',
-        name: 'Demo Client Studio',
-        email: 'client1@example.com',
-        company: 'Nusantara Dev',
-        planId: 'plan_business',
-        userId: 'usr_demo_client',
-        status: 'active',
-        diskUsedMb: 640,
-        bandwidthUsedGb: 18,
-        createdAt: now,
-        updatedAt: now
-      }
-    ],
+    plans: isIndividual
+      ? []
+      : [
+          {
+            id: 'plan_starter',
+            name: 'Starter Cloud',
+            slug: 'starter',
+            priceMonthly: 5,
+            currency: 'USD',
+            diskQuotaMb: 10240,
+            bandwidthGb: 500,
+            maxSites: 3,
+            maxDatabases: 3,
+            maxFtp: 3,
+            allowSsl: true,
+            allowCron: true,
+            active: true
+          },
+          {
+            id: 'plan_business',
+            name: 'Business NVMe',
+            slug: 'business',
+            priceMonthly: 15,
+            currency: 'USD',
+            diskQuotaMb: 51200,
+            bandwidthGb: 2000,
+            maxSites: 20,
+            maxDatabases: 20,
+            maxFtp: 20,
+            allowSsl: true,
+            allowCron: true,
+            active: true
+          },
+          {
+            id: 'plan_agency',
+            name: 'Agency Dedicated',
+            slug: 'agency',
+            priceMonthly: 45,
+            currency: 'USD',
+            diskQuotaMb: 204800,
+            bandwidthGb: 10000,
+            maxSites: 100,
+            maxDatabases: 100,
+            maxFtp: 100,
+            allowSsl: true,
+            allowCron: true,
+            active: true
+          }
+        ],
+    tenants: isIndividual
+      ? [
+          {
+            id: 'ten_personal',
+            name: 'Personal Server',
+            email: 'admin@phxserv.local',
+            company: 'Self-Hosted Node',
+            planId: 'personal_unlimited',
+            userId: 'usr_admin',
+            status: 'active',
+            diskUsedMb: 0,
+            bandwidthUsedGb: 0,
+            walletBalance: 0,
+            createdAt: now,
+            updatedAt: now
+          }
+        ]
+      : [
+          {
+            id: 'ten_demo',
+            name: 'Demo Client Studio',
+            email: 'client1@example.com',
+            company: 'Nusantara Dev',
+            planId: 'plan_business',
+            userId: 'usr_demo_client',
+            status: 'active',
+            diskUsedMb: 640,
+            bandwidthUsedGb: 18,
+            walletBalance: 50,
+            createdAt: now,
+            updatedAt: now
+          }
+        ],
     sites: [
       {
         id: 'site_demo',
-        tenantId: 'ten_demo',
-        domain: 'app.demo-client.test',
-        aliases: ['www.app.demo-client.test'],
+        tenantId: primaryTenantId,
+        domain: isIndividual ? 'app.myserver.local' : 'app.demo-client.test',
+        aliases: [isIndividual ? 'www.app.myserver.local' : 'www.app.demo-client.test'],
         webServer: 'nginx',
         phpVersion: '8.3',
         runtimeType: 'php',
-        docRoot: 'ten_demo/app.demo-client.test/public',
+        docRoot: `${primaryTenantId}/${isIndividual ? 'app.myserver.local' : 'app.demo-client.test'}/public`,
         sslEnabled: true,
         forceHttps: true,
         sslIssuer: 'letsencrypt',
@@ -386,10 +466,10 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
     databases: [
       {
         id: 'db_demo',
-        tenantId: 'ten_demo',
+        tenantId: primaryTenantId,
         engine: 'mysql',
-        name: 'ten_demo_app',
-        username: 'ten_demo_user',
+        name: `${primaryTenantId}_app`,
+        username: `${primaryTenantId}_user`,
         passwordMasked: '••••••••••••',
         host: '127.0.0.1',
         port: 3306,
@@ -401,10 +481,10 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
     ftpAccounts: [
       {
         id: 'ftp_demo',
-        tenantId: 'ten_demo',
+        tenantId: primaryTenantId,
         username: 'ftp_demo',
         passwordHash: hashPassword('demo-ftp-pass'),
-        homeDir: 'ten_demo/app.demo-client.test',
+        homeDir: `${primaryTenantId}/${isIndividual ? 'app.myserver.local' : 'app.demo-client.test'}`,
         quotaMb: 5120,
         status: 'active',
         createdAt: now
@@ -413,7 +493,7 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
     cronJobs: [
       {
         id: 'cron_demo',
-        tenantId: 'ten_demo',
+        tenantId: primaryTenantId,
         name: 'Laravel Queue & Scheduler',
         schedule: '* * * * *',
         command: 'php artisan schedule:run',
@@ -432,13 +512,13 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
     dnsZones: [
       {
         id: 'dns_demo',
-        tenantId: 'ten_demo',
-        domain: 'demo-client.test',
+        tenantId: primaryTenantId,
+        domain: isIndividual ? 'myserver.local' : 'demo-client.test',
         nameservers: ['ns1.phxserv.cloud', 'ns2.phxserv.cloud'],
         records: [
           { id: 'rec_a_root', type: 'A', name: '@', value: '127.0.0.1', ttl: 300 },
           { id: 'rec_a_app', type: 'A', name: 'app', value: '127.0.0.1', ttl: 300 },
-          { id: 'rec_mx', type: 'MX', name: '@', value: 'mail.demo-client.test', ttl: 3600, priority: 10 },
+          { id: 'rec_mx', type: 'MX', name: '@', value: isIndividual ? 'mail.myserver.local' : 'mail.demo-client.test', ttl: 3600, priority: 10 },
           { id: 'rec_spf', type: 'TXT', name: '@', value: 'v=spf1 mx a ~all', ttl: 3600 }
         ],
         createdAt: now,
@@ -448,9 +528,9 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
     emailAccounts: [
       {
         id: 'mail_demo',
-        tenantId: 'ten_demo',
-        domain: 'demo-client.test',
-        address: 'admin@demo-client.test',
+        tenantId: primaryTenantId,
+        domain: isIndividual ? 'myserver.local' : 'demo-client.test',
+        address: isIndividual ? 'admin@myserver.local' : 'admin@demo-client.test',
         passwordHash: hashPassword('mail12345'),
         quotaMb: 1024,
         status: 'active',
@@ -468,56 +548,121 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
         createdAt: now
       }
     ],
-    orders: [
-      {
-        id: 'ord_demo',
-        tenantId: 'ten_demo',
-        planId: 'plan_business',
-        domain: 'app.demo-client.test',
-        billingCycle: 'monthly',
-        amount: 15,
-        currency: 'USD',
-        status: 'active',
-        invoiceId: 'inv_demo_1',
-        createdAt: now
-      }
-    ],
-    invoices: [
-      {
-        id: 'inv_demo_1',
-        number: 'INV-2026-0001',
-        tenantId: 'ten_demo',
-        orderId: 'ord_demo',
-        description: 'Business NVMe Hosting — app.demo-client.test (Monthly)',
-        amount: 15,
-        tax: 0,
-        total: 15,
-        currency: 'USD',
-        status: 'paid',
-        dueDate: now,
-        paidAt: now,
-        paymentMethod: 'Portal Wallet',
-        createdAt: now
-      }
-    ],
-    tickets: [
-      {
-        id: 'tkt_demo_1',
-        tenantId: 'ten_demo',
-        subject: 'Selamat datang di PhoeniXServ Cloud',
-        department: 'Technical',
-        priority: 'low',
-        status: 'answered',
-        messages: [
+    orders: isIndividual
+      ? []
+      : [
           {
-            sender: adminUser,
-            role: 'admin',
-            body: 'Akun hosting dan website app.demo-client.test Anda sudah aktif dengan SSL otomatis.',
+            id: 'ord_demo',
+            tenantId: 'ten_demo',
+            planId: 'plan_business',
+            domain: 'app.demo-client.test',
+            billingCycle: 'monthly',
+            amount: 15,
+            currency: 'USD',
+            status: 'active',
+            invoiceId: 'inv_demo_1',
             createdAt: now
           }
         ],
-        createdAt: now,
+    invoices: isIndividual
+      ? []
+      : [
+          {
+            id: 'inv_demo_1',
+            number: 'INV-2026-0001',
+            tenantId: 'ten_demo',
+            orderId: 'ord_demo',
+            description: 'Business NVMe Hosting — app.demo-client.test (Monthly)',
+            amount: 15,
+            tax: 0,
+            total: 15,
+            currency: 'USD',
+            status: 'paid',
+            dueDate: now,
+            paidAt: now,
+            paymentMethod: 'Portal Wallet',
+            createdAt: now
+          }
+        ],
+    tickets: isIndividual
+      ? []
+      : [
+          {
+            id: 'tkt_demo_1',
+            tenantId: 'ten_demo',
+            subject: 'Selamat datang di PhoeniXServ Cloud',
+            department: 'Technical',
+            priority: 'low',
+            status: 'answered',
+            messages: [
+              {
+                sender: adminUser,
+                role: 'admin',
+                body: 'Akun hosting dan website app.demo-client.test Anda sudah aktif dengan SSL otomatis.',
+                createdAt: now
+              }
+            ],
+            createdAt: now,
+            updatedAt: now
+          }
+        ],
+    promoCodes: isIndividual
+      ? []
+      : [
+          {
+            id: 'prm_welcome',
+            code: 'WELCOME20',
+            discountPct: 20,
+            maxUses: 100,
+            usedCount: 0,
+            active: true,
+            createdAt: now
+          }
+        ],
+    kbArticles: [
+      {
+        id: 'kb_ssl',
+        title: 'Cara Mengaktifkan Auto-SSL & Force HTTPS pada Website',
+        category: 'Web & SSL',
+        summary: 'Panduan menerbitkan sertifikat SSL Let\'s Encrypt / PhoeniXServ CA dalam satu klik.',
+        content:
+          'Buka menu Websites & SSL, klik tombol SSL pada domain Anda, pilih issuer Let\'s Encrypt, dan aktifkan Force HTTPS. Pastikan DNS A record domain sudah mengarah ke IP server.',
+        published: true,
         updatedAt: now
+      },
+      {
+        id: 'kb_dns',
+        title: 'Konfigurasi Nameserver & DNS Records (A, CNAME, MX, SPF)',
+        category: 'DNS & Email',
+        summary: 'Menyiapkan authoritative DNS zone dan record SPF/MX untuk email domain.',
+        content:
+          'Gunakan menu DNS Zones untuk menambahkan domain. Panel otomatis membuat A record, CNAME www, MX mail, dan TXT SPF. Anda juga dapat mengekspor zone file format BIND RFC-1035.',
+        published: true,
+        updatedAt: now
+      },
+      {
+        id: 'kb_portal',
+        title: 'Sinkronisasi Plugin & Runtime via PhoeniXServ Portal API',
+        category: 'Portal & Plugins',
+        summary: 'Menghubungkan node ke portal-phxserv.vercel.app untuk auto-sync plugin dan versi runtime.',
+        content:
+          'Masukkan API Key dan License Code pada menu Portal & Settings, lalu klik Auto-Sync. Panel akan mendeteksi versi PHP, Nginx, Caddy, dan katalog plugin terbaru langsung dari Portal API.',
+        published: true,
+        updatedAt: now
+      }
+    ],
+    announcements: [
+      {
+        id: 'ann_welcome',
+        title: isIndividual
+          ? 'PhoeniXServ Cloud Individual Server Edition Aktif'
+          : 'PhoeniXServ Cloud Business Hosting Platform Ready',
+        level: 'info',
+        body: isIndividual
+          ? 'Panel berjalan dalam mode Individual Server tanpa modul billing/WHMCS — fokus penuh pada manajemen server, website, runtime, dan plugin.'
+          : 'Portal WHMCS Billing, Client Area, Reseller Partner Hub, dan Plugin Auto-Sync aktif dan siap digunakan.',
+        published: true,
+        createdAt: now
       }
     ],
     plugins: [
@@ -591,10 +736,50 @@ export function createSeedCloudState(env: CloudEnv = {}): CloudState {
         category: 'database',
         version: '1.8.0',
         tier: 'free',
+        source: 'builtin',
         description: 'Inspect Redis keys, memory stats, and cache binding for cloud apps.',
         installed: false,
         enabled: false,
         config: { host: '127.0.0.1', port: 6379 }
+      },
+      {
+        id: 'cp-php-opcache',
+        slug: 'php-opcache-tuner',
+        name: 'PHP OPcache & JIT Tuner',
+        category: 'performance',
+        version: '1.3.0',
+        tier: 'free',
+        source: 'builtin',
+        description: 'Optimize PHP-FPM OPcache memory, JIT buffer, and worker pools automatically.',
+        installed: false,
+        enabled: false,
+        config: { memoryMb: 256, jitBufferMb: 64, validateTimestamps: true }
+      },
+      {
+        id: 'cp-letsencrypt-dns',
+        slug: 'letsencrypt-wildcard',
+        name: 'Wildcard SSL & DNS-01 Automator',
+        category: 'security',
+        version: '1.4.2',
+        tier: 'free',
+        source: 'builtin',
+        description: 'Automated wildcard SSL renewal and DNS-01 TXT challenge verification across zones.',
+        installed: false,
+        enabled: false,
+        config: { autoRenewDays: 30, challengeType: 'dns-01' }
+      },
+      {
+        id: 'cp-log-analyzer',
+        slug: 'access-log-analyzer',
+        name: 'Traffic & Slow Query Analyzer',
+        category: 'monitoring',
+        version: '2.0.1',
+        tier: 'pro',
+        source: 'builtin',
+        description: 'Real-time HTTP 4xx/5xx anomaly breakdown, top IPs, and slow SQL inspection.',
+        installed: false,
+        enabled: false,
+        config: { topIpsLimit: 25, alert5xxThreshold: 50 }
       }
     ],
     backups: [
@@ -628,8 +813,23 @@ export class CloudStore {
         this.state = {
           ...seeded,
           ...loaded,
-          panelSettings: { ...seeded.panelSettings, ...(loaded.panelSettings || {}) },
+          panelSettings: {
+            ...seeded.panelSettings,
+            ...(loaded.panelSettings || {}),
+            panelMode:
+              loaded.panelSettings?.panelMode === 'individual' || loaded.panelSettings?.panelMode === 'business'
+                ? loaded.panelSettings.panelMode
+                : seeded.panelSettings.panelMode,
+            setupCompleted:
+              typeof loaded.panelSettings?.setupCompleted === 'boolean'
+                ? loaded.panelSettings.setupCompleted
+                : true
+          },
           portal: { ...seeded.portal, ...(loaded.portal || {}) },
+          resellers: Array.isArray(loaded.resellers) ? loaded.resellers : seeded.resellers,
+          promoCodes: Array.isArray(loaded.promoCodes) ? loaded.promoCodes : seeded.promoCodes,
+          kbArticles: Array.isArray(loaded.kbArticles) ? loaded.kbArticles : seeded.kbArticles,
+          announcements: Array.isArray(loaded.announcements) ? loaded.announcements : seeded.announcements,
           dnsZones: Array.isArray(loaded.dnsZones) ? loaded.dnsZones : seeded.dnsZones,
           emailAccounts: Array.isArray(loaded.emailAccounts)
             ? loaded.emailAccounts

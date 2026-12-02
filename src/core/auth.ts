@@ -35,6 +35,7 @@ export interface CloudSession {
   username: string
   role: UserRole
   tenantId?: string
+  resellerId?: string
   exp: number
 }
 
@@ -44,6 +45,7 @@ export function signSession(user: CloudUser, env: CloudEnv): string {
     username: user.username,
     role: user.role,
     tenantId: user.tenantId,
+    resellerId: user.resellerId,
     exp: Date.now() + SESSION_TTL_MS
   }
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')

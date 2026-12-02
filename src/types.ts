@@ -1,4 +1,5 @@
-export type UserRole = 'admin' | 'client'
+export type UserRole = 'admin' | 'reseller' | 'client'
+export type PanelMode = 'individual' | 'business'
 
 export interface CloudUser {
   id: string
@@ -7,8 +8,31 @@ export interface CloudUser {
   passwordHash: string
   role: UserRole
   tenantId?: string
+  resellerId?: string
+  fullName?: string
+  company?: string
   active: boolean
   createdAt: string
+}
+
+export interface ResellerProfile {
+  id: string
+  userId: string
+  name: string
+  email: string
+  company?: string
+  brandName: string
+  supportEmail?: string
+  nameservers: string[]
+  maxClients: number
+  maxSites: number
+  maxDiskMb: number
+  maxBandwidthGb: number
+  commissionPct: number
+  walletBalance: number
+  status: 'active' | 'suspended'
+  createdAt: string
+  updatedAt: string
 }
 
 export interface PortalIntegrationConfig {
@@ -119,6 +143,7 @@ export interface FirewallRule {
 
 export interface HostingPlan {
   id: string
+  resellerId?: string
   name: string
   slug: string
   priceMonthly: number
@@ -135,6 +160,7 @@ export interface HostingPlan {
 
 export interface TenantClient {
   id: string
+  resellerId?: string
   name: string
   email: string
   company?: string
@@ -143,8 +169,39 @@ export interface TenantClient {
   status: 'active' | 'suspended' | 'pending' | 'terminated'
   diskUsedMb: number
   bandwidthUsedGb: number
+  walletBalance?: number
   createdAt: string
   updatedAt: string
+}
+
+export interface PromoCode {
+  id: string
+  code: string
+  discountPct: number
+  maxUses: number
+  usedCount: number
+  active: boolean
+  expiresAt?: string
+  createdAt: string
+}
+
+export interface KbArticle {
+  id: string
+  title: string
+  category: string
+  summary: string
+  content: string
+  published: boolean
+  updatedAt: string
+}
+
+export interface AnnouncementItem {
+  id: string
+  title: string
+  level: 'info' | 'warn' | 'maintenance'
+  body: string
+  published: boolean
+  createdAt: string
 }
 
 export interface HostingOrder {
@@ -200,8 +257,18 @@ export interface InstalledCloudPlugin {
   name: string
   category: string
   version: string
+  latestVersion?: string
+  updateAvailable?: boolean
   tier: 'free' | 'pro' | 'enterprise'
   description: string
+  author?: string
+  source?: 'builtin' | 'portal' | 'custom'
+  downloadUrl?: string
+  checksumSha256?: string
+  artifactPath?: string
+  lastSyncedAt?: string
+  lastExecutedAt?: string
+  lastExecutionSummary?: string
   installed: boolean
   enabled: boolean
   config: Record<string, unknown>
@@ -276,6 +343,9 @@ export interface CloudState {
     panelName: string
     hostname: string
     panelVersion: string
+    panelMode: PanelMode
+    setupCompleted: boolean
+    allowClientRegistration?: boolean
     execMode: 'dry-run' | 'systemd'
     defaultWebServer: 'nginx' | 'caddy' | 'apache'
     defaultPhpVersion: string
@@ -283,6 +353,8 @@ export interface CloudState {
     fail2banEnabled: boolean
     autoSyncCatalog?: boolean
     autoAddNewVersions?: boolean
+    autoUpdatePlugins?: boolean
+    resellerDefaultCommissionPct?: number
     latestPanelVersion?: string
     panelUpdateAvailable?: boolean
     panelUpdateUrl?: string
@@ -290,6 +362,7 @@ export interface CloudState {
   }
   portal: PortalIntegrationConfig
   users: CloudUser[]
+  resellers: ResellerProfile[]
   services: ManagedServiceItem[]
   sites: WebsiteSite[]
   databases: DatabaseItem[]
@@ -304,6 +377,9 @@ export interface CloudState {
   orders: HostingOrder[]
   invoices: InvoiceItem[]
   tickets: SupportTicket[]
+  promoCodes: PromoCode[]
+  kbArticles: KbArticle[]
+  announcements: AnnouncementItem[]
   plugins: InstalledCloudPlugin[]
   backups: BackupSnapshot[]
   auditLogs: CloudAuditLog[]
@@ -312,6 +388,7 @@ export interface CloudState {
 export interface CloudEnv {
   PORT?: string
   HOST?: string
+  CLOUD_MODE?: string
   CLOUD_ADMIN_USER?: string
   CLOUD_ADMIN_PASS?: string
   CLOUD_SESSION_SECRET?: string
@@ -328,7 +405,7 @@ export interface CloudRequestContext {
   request: Request
   url: URL
   pathname: string
-  session: { userId: string; username: string; role: UserRole; tenantId?: string } | null
+  session: { userId: string; username: string; role: UserRole; tenantId?: string; resellerId?: string } | null
   state: CloudState
   save: () => Promise<void>
   env: CloudEnv

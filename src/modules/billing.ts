@@ -2,8 +2,17 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hashPassword, randomId } from '../core/auth'
 import { computeDirectorySizeMb } from '../core/executor'
-import { canAccessTenant, html, json, readBody, requireAdmin, requireAuth } from '../core/http'
-import type { CloudModule, HostingPlan, TenantClient, WebsiteSite } from '../types'
+import {
+  canAccessTenant,
+  html,
+  json,
+  readBody,
+  requireAdmin,
+  requireAdminOrReseller,
+  requireAuth,
+  requireBusinessMode
+} from '../core/http'
+import type { CloudModule, HostingPlan, ResellerProfile, TenantClient, WebsiteSite } from '../types'
 import { generateVhostConfig } from './hosting'
 
 function provisionForInvoice(
@@ -13,12 +22,21 @@ function provisionForInvoice(
 ) {
   const inv = ctx.state.invoices.find((i) => i.id === invoiceId)
   if (!inv) return null
+  const wasUnpaid = inv.status !== 'paid'
   const now = new Date().toISOString()
   inv.status = 'paid'
   inv.paidAt = now
   inv.paymentMethod = paymentMethod
 
   const tenant = ctx.state.tenants.find((t) => t.id === inv.tenantId)
+  if (wasUnpaid && tenant?.resellerId) {
+    const reseller = ctx.state.resellers.find((r) => r.id === tenant.resellerId)
+    if (reseller) {
+      const commission = Math.round(((inv.total * reseller.commissionPct) / 100) * 100) / 100
+      reseller.walletBalance = Math.round((reseller.walletBalance + commission) * 100) / 100
+      reseller.updatedAt = now
+    }
+  }
   if (tenant && tenant.status === 'suspended') {
     const stillOverdue = ctx.state.invoices.some(
       (other) => other.tenantId === tenant.id && other.id !== inv.id && other.status === 'overdue'
@@ -84,7 +102,253 @@ export const billingModule: CloudModule = {
   version: '1.1.0',
   description: 'Hosting plans, multi-tenant clients, automated order provisioning, invoices, and support tickets.',
   async handle(ctx) {
-    // HOSTING PLANS (readable by all signed-in users, editable by admin)
+    // KNOWLEDGE BASE & ANNOUNCEMENTS (available in all modes)
+    if (ctx.pathname === '/api/kb' && ctx.request.method === 'GET') {
+      return json(
+        ctx.session?.role === 'admin'
+          ? ctx.state.kbArticles
+          : ctx.state.kbArticles.filter((k) => k.published)
+      )
+    }
+
+    if (ctx.pathname === '/api/kb' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{ title?: string; category?: string; summary?: string; content?: string }>(
+        ctx.request
+      )
+      if (!body.title?.trim() || !body.content?.trim()) {
+        return json({ message: 'title and content required' }, 400)
+      }
+      const art = {
+        id: randomId('kb_', 6),
+        title: body.title.trim(),
+        category: body.category?.trim() || 'General',
+        summary: body.summary?.trim() || body.content.trim().slice(0, 120),
+        content: body.content.trim(),
+        published: true,
+        updatedAt: new Date().toISOString()
+      }
+      ctx.state.kbArticles.unshift(art)
+      ctx.audit('kb.create', art.title)
+      await ctx.save()
+      return json(art, 201)
+    }
+
+    const kbMatch = ctx.pathname.match(/^\/api\/kb\/([^/]+)$/)
+    if (kbMatch && ctx.request.method === 'DELETE') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const id = decodeURIComponent(kbMatch[1])
+      ctx.state.kbArticles = ctx.state.kbArticles.filter((k) => k.id !== id)
+      await ctx.save()
+      return json({ ok: true })
+    }
+
+    if (ctx.pathname === '/api/announcements' && ctx.request.method === 'GET') {
+      return json(
+        ctx.session?.role === 'admin'
+          ? ctx.state.announcements
+          : ctx.state.announcements.filter((a) => a.published)
+      )
+    }
+
+    if (ctx.pathname === '/api/announcements' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{ title?: string; level?: 'info' | 'warn' | 'maintenance'; body?: string }>(
+        ctx.request
+      )
+      if (!body.title?.trim() || !body.body?.trim()) {
+        return json({ message: 'title and body required' }, 400)
+      }
+      const item = {
+        id: randomId('ann_', 6),
+        title: body.title.trim(),
+        level: body.level || 'info',
+        body: body.body.trim(),
+        published: true,
+        createdAt: new Date().toISOString()
+      }
+      ctx.state.announcements.unshift(item)
+      ctx.audit('announcement.create', item.title)
+      await ctx.save()
+      return json(item, 201)
+    }
+
+    const annMatch = ctx.pathname.match(/^\/api\/announcements\/([^/]+)$/)
+    if (annMatch && ctx.request.method === 'DELETE') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const id = decodeURIComponent(annMatch[1])
+      ctx.state.announcements = ctx.state.announcements.filter((a) => a.id !== id)
+      await ctx.save()
+      return json({ ok: true })
+    }
+
+    // All WHMCS Billing, Reseller, and Client Multi-Tenant APIs require Business Mode
+    if (
+      ctx.pathname.startsWith('/api/billing') ||
+      ctx.pathname.startsWith('/api/reseller')
+    ) {
+      const modeErr = requireBusinessMode(ctx)
+      if (modeErr) return modeErr
+    }
+
+    // RESELLERS MANAGEMENT & PARTNER PANEL
+    if (ctx.pathname === '/api/resellers' && ctx.request.method === 'GET') {
+      const err = requireAdminOrReseller(ctx)
+      if (err) return err
+      if (ctx.session!.role === 'reseller') {
+        return json(ctx.state.resellers.filter((r) => r.id === ctx.session!.resellerId))
+      }
+      return json(ctx.state.resellers)
+    }
+
+    if (ctx.pathname === '/api/resellers' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{
+        name?: string
+        email?: string
+        company?: string
+        brandName?: string
+        username?: string
+        password?: string
+        maxClients?: number
+        maxSites?: number
+        maxDiskMb?: number
+        maxBandwidthGb?: number
+        commissionPct?: number
+        nameservers?: string[]
+      }>(ctx.request)
+      if (!body.name?.trim() || !body.email?.trim() || !body.username?.trim()) {
+        return json({ message: 'name, email, username required' }, 400)
+      }
+      if (ctx.state.users.some((u) => u.username === body.username!.trim())) {
+        return json({ message: 'Username already taken' }, 409)
+      }
+      const now = new Date().toISOString()
+      const resellerId = randomId('res_', 6)
+      const userId = randomId('usr_', 6)
+      ctx.state.users.push({
+        id: userId,
+        username: body.username.trim(),
+        email: body.email.trim(),
+        fullName: body.name.trim(),
+        company: body.company?.trim(),
+        passwordHash: hashPassword(body.password || 'reseller123'),
+        role: 'reseller',
+        resellerId,
+        active: true,
+        createdAt: now
+      })
+      const profile: ResellerProfile = {
+        id: resellerId,
+        userId,
+        name: body.name.trim(),
+        email: body.email.trim(),
+        company: body.company?.trim() || body.name.trim(),
+        brandName: body.brandName?.trim() || `${body.name.trim()} Cloud`,
+        supportEmail: body.email.trim(),
+        nameservers:
+          Array.isArray(body.nameservers) && body.nameservers.length > 0
+            ? body.nameservers
+            : ['ns1.phxserv.cloud', 'ns2.phxserv.cloud'],
+        maxClients: Number(body.maxClients || 25),
+        maxSites: Number(body.maxSites || 100),
+        maxDiskMb: Number(body.maxDiskMb || 204800),
+        maxBandwidthGb: Number(body.maxBandwidthGb || 5000),
+        commissionPct: Number(body.commissionPct ?? ctx.state.panelSettings.resellerDefaultCommissionPct ?? 15),
+        walletBalance: 0,
+        status: 'active',
+        createdAt: now,
+        updatedAt: now
+      }
+      ctx.state.resellers.unshift(profile)
+      ctx.audit('reseller.create', `${profile.brandName} (${body.username})`)
+      await ctx.save()
+      return json(profile, 201)
+    }
+
+    const resActionMatch = ctx.pathname.match(/^\/api\/resellers\/([^/]+)\/(suspend|unsuspend)$/)
+    if (resActionMatch && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const id = decodeURIComponent(resActionMatch[1])
+      const action = resActionMatch[2]
+      const resObj = ctx.state.resellers.find((r) => r.id === id)
+      if (!resObj) return json({ message: 'Reseller not found' }, 404)
+      resObj.status = action === 'suspend' ? 'suspended' : 'active'
+      resObj.updatedAt = new Date().toISOString()
+      const usr = ctx.state.users.find((u) => u.id === resObj.userId)
+      if (usr) usr.active = resObj.status === 'active'
+      ctx.audit(`reseller.${action}`, resObj.brandName)
+      await ctx.save()
+      return json(resObj)
+    }
+
+    const resMatch = ctx.pathname.match(/^\/api\/resellers\/([^/]+)$/)
+    if (resMatch && ctx.request.method === 'PATCH') {
+      const err = requireAdminOrReseller(ctx)
+      if (err) return err
+      const id = decodeURIComponent(resMatch[1])
+      if (ctx.session!.role === 'reseller' && ctx.session!.resellerId !== id) {
+        return json({ message: 'Forbidden' }, 403)
+      }
+      const resObj = ctx.state.resellers.find((r) => r.id === id)
+      if (!resObj) return json({ message: 'Reseller not found' }, 404)
+      const body = await readBody<Partial<ResellerProfile>>(ctx.request)
+      if (body.brandName?.trim()) resObj.brandName = body.brandName.trim()
+      if (body.supportEmail?.trim()) resObj.supportEmail = body.supportEmail.trim()
+      if (Array.isArray(body.nameservers) && body.nameservers.length > 0) {
+        resObj.nameservers = body.nameservers.map((s) => String(s).trim()).filter(Boolean)
+      }
+      if (ctx.session!.role === 'admin') {
+        if (typeof body.maxClients === 'number') resObj.maxClients = body.maxClients
+        if (typeof body.maxSites === 'number') resObj.maxSites = body.maxSites
+        if (typeof body.maxDiskMb === 'number') resObj.maxDiskMb = body.maxDiskMb
+        if (typeof body.maxBandwidthGb === 'number') resObj.maxBandwidthGb = body.maxBandwidthGb
+        if (typeof body.commissionPct === 'number') resObj.commissionPct = body.commissionPct
+      }
+      resObj.updatedAt = new Date().toISOString()
+      ctx.audit('reseller.update', resObj.brandName)
+      await ctx.save()
+      return json(resObj)
+    }
+
+    if (ctx.pathname === '/api/reseller/summary' && ctx.request.method === 'GET') {
+      const err = requireAdminOrReseller(ctx)
+      if (err) return err
+      const resellerId =
+        ctx.session!.role === 'reseller'
+          ? ctx.session!.resellerId
+          : ctx.url.searchParams.get('resellerId') || ctx.state.resellers[0]?.id
+      const profile = ctx.state.resellers.find((r) => r.id === resellerId) || null
+      const subTenants = ctx.state.tenants.filter((t) => t.resellerId === resellerId)
+      const subIds = new Set(subTenants.map((t) => t.id))
+      const subSites = ctx.state.sites.filter((s) => subIds.has(s.tenantId))
+      const subInvoices = ctx.state.invoices.filter((i) => subIds.has(i.tenantId))
+      const paidRevenue = subInvoices
+        .filter((i) => i.status === 'paid')
+        .reduce((acc, i) => acc + i.total, 0)
+      const diskUsedMb = subTenants.reduce((acc, t) => acc + (t.diskUsedMb || 0), 0)
+      return json({
+        profile,
+        usage: {
+          clients: subTenants.length,
+          maxClients: profile?.maxClients || 0,
+          sites: subSites.length,
+          maxSites: profile?.maxSites || 0,
+          diskUsedMb,
+          maxDiskMb: profile?.maxDiskMb || 0,
+          paidRevenue,
+          unpaidInvoices: subInvoices.filter((i) => i.status !== 'paid').length
+        }
+      })
+    }
+
+    // HOSTING PLANS (readable by all signed-in users, editable by admin or reseller for own plans)
     if (ctx.pathname === '/api/billing/plans' && ctx.request.method === 'GET') {
       const err = requireAuth(ctx)
       if (err) return err
@@ -92,12 +356,13 @@ export const billingModule: CloudModule = {
     }
 
     if (ctx.pathname === '/api/billing/plans' && ctx.request.method === 'POST') {
-      const err = requireAdmin(ctx)
+      const err = requireAdminOrReseller(ctx)
       if (err) return err
       const body = await readBody<Partial<HostingPlan>>(ctx.request)
       if (!body.name?.trim()) return json({ message: 'Plan name required' }, 400)
       const plan: HostingPlan = {
         id: randomId('plan_', 6),
+        resellerId: ctx.session!.role === 'reseller' ? ctx.session!.resellerId : body.resellerId,
         name: body.name.trim(),
         slug: (body.slug || body.name).trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-'),
         priceMonthly: Number(body.priceMonthly ?? 10),
@@ -119,11 +384,17 @@ export const billingModule: CloudModule = {
 
     const planMatch = ctx.pathname.match(/^\/api\/billing\/plans\/([^/]+)$/)
     if (planMatch) {
-      const err = requireAdmin(ctx)
+      const err = requireAdminOrReseller(ctx)
       if (err) return err
       const id = decodeURIComponent(planMatch[1])
       const idx = ctx.state.plans.findIndex((p) => p.id === id)
       if (idx === -1) return json({ message: 'Plan not found' }, 404)
+      if (
+        ctx.session!.role === 'reseller' &&
+        ctx.state.plans[idx].resellerId !== ctx.session!.resellerId
+      ) {
+        return json({ message: 'Resellers can only modify their own packages' }, 403)
+      }
       if (ctx.request.method === 'PATCH') {
         const body = await readBody<Partial<HostingPlan>>(ctx.request)
         ctx.state.plans[idx] = { ...ctx.state.plans[idx], ...body, id }
@@ -147,7 +418,7 @@ export const billingModule: CloudModule = {
     }
 
     if (ctx.pathname === '/api/billing/tenants' && ctx.request.method === 'POST') {
-      const err = requireAdmin(ctx)
+      const err = requireAdminOrReseller(ctx)
       if (err) return err
       const body = await readBody<{
         name?: string
@@ -156,9 +427,22 @@ export const billingModule: CloudModule = {
         username?: string
         password?: string
         planId?: string
+        resellerId?: string
       }>(ctx.request)
       if (!body.name?.trim() || !body.email?.trim() || !body.username?.trim()) {
         return json({ message: 'name, email, username required' }, 400)
+      }
+      const effectiveResellerId =
+        ctx.session!.role === 'reseller' ? ctx.session!.resellerId : body.resellerId?.trim() || undefined
+      if (ctx.session!.role === 'reseller') {
+        const resProfile = ctx.state.resellers.find((r) => r.id === effectiveResellerId)
+        if (!resProfile || resProfile.status !== 'active') {
+          return json({ message: 'Reseller account is inactive or suspended' }, 403)
+        }
+        const currentCount = ctx.state.tenants.filter((t) => t.resellerId === effectiveResellerId).length
+        if (currentCount >= resProfile.maxClients) {
+          return json({ message: `Reseller client pool limit reached (max ${resProfile.maxClients})` }, 403)
+        }
       }
       const maxTenants = ctx.state.portal.entitlement.maxTenants
       if (maxTenants > 0 && ctx.state.tenants.length >= maxTenants) {
@@ -175,14 +459,18 @@ export const billingModule: CloudModule = {
         id: userId,
         username: body.username.trim(),
         email: body.email.trim(),
+        fullName: body.name.trim(),
+        company: body.company?.trim(),
         passwordHash: hashPassword(body.password || 'client123'),
         role: 'client',
         tenantId,
+        resellerId: effectiveResellerId,
         active: true,
         createdAt: now
       })
       const tenant: TenantClient = {
         id: tenantId,
+        resellerId: effectiveResellerId,
         name: body.name.trim(),
         email: body.email.trim(),
         company: body.company?.trim(),
@@ -191,6 +479,7 @@ export const billingModule: CloudModule = {
         status: 'active',
         diskUsedMb: 0,
         bandwidthUsedGb: 0,
+        walletBalance: 0,
         createdAt: now,
         updatedAt: now
       }
@@ -202,12 +491,13 @@ export const billingModule: CloudModule = {
 
     const tenantStatusMatch = ctx.pathname.match(/^\/api\/billing\/tenants\/([^/]+)\/(suspend|unsuspend)$/)
     if (tenantStatusMatch && ctx.request.method === 'POST') {
-      const err = requireAdmin(ctx)
+      const err = requireAdminOrReseller(ctx)
       if (err) return err
       const id = decodeURIComponent(tenantStatusMatch[1])
       const action = tenantStatusMatch[2]
       const tenant = ctx.state.tenants.find((t) => t.id === id)
       if (!tenant) return json({ message: 'Tenant not found' }, 404)
+      if (!canAccessTenant(ctx, tenant.id)) return json({ message: 'Forbidden' }, 403)
       tenant.status = action === 'suspend' ? 'suspended' : 'active'
       tenant.updatedAt = new Date().toISOString()
       for (const site of ctx.state.sites) {
@@ -218,6 +508,24 @@ export const billingModule: CloudModule = {
       ctx.audit(`tenant.${action}`, tenant.name)
       await ctx.save()
       return json(tenant)
+    }
+
+    const tenantFundsMatch = ctx.pathname.match(/^\/api\/billing\/tenants\/([^/]+)\/add-funds$/)
+    if (tenantFundsMatch && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(tenantFundsMatch[1])
+      if (!canAccessTenant(ctx, id)) return json({ message: 'Forbidden' }, 403)
+      const tenant = ctx.state.tenants.find((t) => t.id === id)
+      if (!tenant) return json({ message: 'Tenant not found' }, 404)
+      const body = await readBody<{ amount?: number }>(ctx.request)
+      const amt = Math.max(0, Number(body.amount || 0))
+      if (amt <= 0) return json({ message: 'Positive amount required' }, 400)
+      tenant.walletBalance = Math.round(((tenant.walletBalance || 0) + amt) * 100) / 100
+      tenant.updatedAt = new Date().toISOString()
+      ctx.audit('billing.add_funds', `${tenant.name}: +$${amt}`)
+      await ctx.save()
+      return json({ ok: true, tenantId: tenant.id, walletBalance: tenant.walletBalance })
     }
 
     // ORDERS -> AUTO GENERATE INVOICE
@@ -235,11 +543,16 @@ export const billingModule: CloudModule = {
         planId?: string
         domain?: string
         billingCycle?: 'monthly' | 'yearly'
+        promoCode?: string
       }>(ctx.request)
       const tenantId =
         ctx.session!.role === 'admin'
           ? body.tenantId?.trim() || ctx.state.tenants[0]?.id
-          : ctx.session!.tenantId
+          : ctx.session!.role === 'reseller'
+            ? (body.tenantId && canAccessTenant(ctx, body.tenantId)
+                ? body.tenantId
+                : ctx.state.tenants.find((t) => t.resellerId === ctx.session!.resellerId)?.id)
+            : ctx.session!.tenantId
       if (!tenantId) return json({ message: 'Tenant not found' }, 400)
       const plan = ctx.state.plans.find((p) => p.id === body.planId)
       if (!plan) return json({ message: 'Hosting plan not found' }, 404)
@@ -248,7 +561,18 @@ export const billingModule: CloudModule = {
 
       const now = new Date().toISOString()
       const cycle = body.billingCycle === 'yearly' ? 'yearly' : 'monthly'
-      const amount = cycle === 'yearly' ? plan.priceMonthly * 10 : plan.priceMonthly
+      let amount = cycle === 'yearly' ? plan.priceMonthly * 10 : plan.priceMonthly
+      let appliedPromo = ''
+      if (body.promoCode?.trim()) {
+        const promo = ctx.state.promoCodes.find(
+          (p) => p.code.toUpperCase() === body.promoCode!.trim().toUpperCase() && p.active
+        )
+        if (promo && promo.usedCount < promo.maxUses) {
+          amount = Math.max(0, Math.round(amount * (1 - promo.discountPct / 100) * 100) / 100)
+          promo.usedCount += 1
+          appliedPromo = `${promo.code} (-${promo.discountPct}%)`
+        }
+      }
       const orderId = randomId('ord_', 6)
       const invoiceId = randomId('inv_', 6)
       const invNumber = `INV-2026-${String(ctx.state.invoices.length + 1).padStart(4, '0')}`
@@ -258,7 +582,7 @@ export const billingModule: CloudModule = {
         number: invNumber,
         tenantId,
         orderId,
-        description: `${plan.name} Hosting — ${domain} (${cycle})`,
+        description: `${plan.name} Hosting — ${domain} (${cycle})${appliedPromo ? ` [${appliedPromo}]` : ''}`,
         amount,
         tax: 0,
         total: amount,
@@ -284,6 +608,56 @@ export const billingModule: CloudModule = {
       ctx.audit('order.create', `${domain} (${invNumber})`)
       await ctx.save()
       return json({ order, invoice }, 201)
+    }
+
+    // PROMO CODES
+    if (ctx.pathname === '/api/billing/promos' && ctx.request.method === 'GET') {
+      const err = requireAdminOrReseller(ctx)
+      if (err) return err
+      return json(ctx.state.promoCodes)
+    }
+
+    if (ctx.pathname === '/api/billing/promos' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{ code?: string; discountPct?: number; maxUses?: number }>(ctx.request)
+      const code = body.code?.trim().toUpperCase()
+      if (!code) return json({ message: 'Promo code required' }, 400)
+      const promo = {
+        id: randomId('prm_', 6),
+        code,
+        discountPct: Math.min(100, Math.max(1, Number(body.discountPct || 10))),
+        maxUses: Math.max(1, Number(body.maxUses || 100)),
+        usedCount: 0,
+        active: true,
+        createdAt: new Date().toISOString()
+      }
+      ctx.state.promoCodes.unshift(promo)
+      ctx.audit('promo.create', `${promo.code} (${promo.discountPct}%)`)
+      await ctx.save()
+      return json(promo, 201)
+    }
+
+    if (ctx.pathname === '/api/billing/promos/validate' && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const body = await readBody<{ code?: string }>(ctx.request)
+      const code = body.code?.trim().toUpperCase() || ''
+      const promo = ctx.state.promoCodes.find((p) => p.code.toUpperCase() === code && p.active)
+      if (!promo || promo.usedCount >= promo.maxUses) {
+        return json({ valid: false, message: 'Promo code invalid or expired' }, 404)
+      }
+      return json({ valid: true, code: promo.code, discountPct: promo.discountPct })
+    }
+
+    const promoMatch = ctx.pathname.match(/^\/api\/billing\/promos\/([^/]+)$/)
+    if (promoMatch && ctx.request.method === 'DELETE') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const id = decodeURIComponent(promoMatch[1])
+      ctx.state.promoCodes = ctx.state.promoCodes.filter((p) => p.id !== id)
+      await ctx.save()
+      return json({ ok: true })
     }
 
     // INVOICES & AUTO-PROVISIONING PAYMENT
@@ -348,10 +722,57 @@ export const billingModule: CloudModule = {
       if (!existing) return json({ message: 'Invoice not found' }, 404)
       if (!canAccessTenant(ctx, existing.tenantId)) return json({ message: 'Forbidden' }, 403)
       const body = await readBody<{ paymentMethod?: string }>(ctx.request)
-      const updated = provisionForInvoice(ctx, id, body.paymentMethod || 'Portal Instant Pay')
+      const method = body.paymentMethod || 'Portal Instant Pay'
+      if (method === 'Wallet Credit' && existing.status !== 'paid') {
+        const tenant = ctx.state.tenants.find((t) => t.id === existing.tenantId)
+        const bal = tenant?.walletBalance || 0
+        if (!tenant || bal < existing.total) {
+          return json({ message: `Insufficient wallet balance ($${bal} < $${existing.total})` }, 400)
+        }
+        tenant.walletBalance = Math.round((bal - existing.total) * 100) / 100
+      }
+      const updated = provisionForInvoice(ctx, id, method)
       ctx.audit('invoice.paid_and_provisioned', existing.number)
       await ctx.save()
       return json(updated)
+    }
+
+    const proofMatch = ctx.pathname.match(/^\/api\/billing\/invoices\/([^/]+)\/submit-proof$/)
+    if (proofMatch && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(proofMatch[1])
+      const existing = ctx.state.invoices.find((i) => i.id === id)
+      if (!existing) return json({ message: 'Invoice not found' }, 404)
+      if (!canAccessTenant(ctx, existing.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const body = await readBody<{ method?: string; reference?: string; senderName?: string; note?: string }>(
+        ctx.request
+      )
+      if (!body.reference?.trim() || !body.senderName?.trim()) {
+        return json({ message: 'Transfer reference and sender name required' }, 400)
+      }
+      const ticket = {
+        id: randomId('tkt_', 6),
+        tenantId: existing.tenantId,
+        subject: `Payment Confirmation: ${existing.number}`,
+        department: 'Billing' as const,
+        priority: 'high' as const,
+        status: 'open' as const,
+        messages: [
+          {
+            sender: ctx.session!.username,
+            role: ctx.session!.role,
+            body: `Method: ${body.method || 'Bank Transfer / QRIS'} | Ref: ${body.reference.trim()} | Sender: ${body.senderName.trim()}${body.note ? ` | Note: ${body.note.trim()}` : ''}`,
+            createdAt: new Date().toISOString()
+          }
+        ],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }
+      ctx.state.tickets.unshift(ticket)
+      ctx.audit('invoice.proof_submitted', `${existing.number}:${body.reference.trim()}`)
+      await ctx.save()
+      return json({ ok: true, invoiceNumber: existing.number, ticketId: ticket.id }, 201)
     }
 
     const webhookMatch = ctx.pathname.match(/^\/api\/billing\/webhooks\/([^/]+)$/)
@@ -438,7 +859,12 @@ export const billingModule: CloudModule = {
       const tenantId =
         ctx.session!.role === 'admin'
           ? body.tenantId?.trim() || ctx.state.tenants[0]?.id || 'ten_demo'
-          : ctx.session!.tenantId || 'ten_demo'
+          : ctx.session!.role === 'reseller'
+            ? (body.tenantId && canAccessTenant(ctx, body.tenantId)
+                ? body.tenantId
+                : ctx.state.tenants.find((t) => t.resellerId === ctx.session!.resellerId)?.id || '')
+            : ctx.session!.tenantId || 'ten_demo'
+      if (!tenantId) return json({ message: 'Tenant not found' }, 400)
       const now = new Date().toISOString()
       const ticket = {
         id: randomId('tkt_', 6),
@@ -485,7 +911,7 @@ export const billingModule: CloudModule = {
         })
       }
       ticket.status =
-        body.status || (ctx.session!.role === 'admin' ? 'answered' : 'open')
+        body.status || (ctx.session!.role === 'admin' || ctx.session!.role === 'reseller' ? 'answered' : 'open')
       ticket.updatedAt = now
       await ctx.save()
       return json(ticket)

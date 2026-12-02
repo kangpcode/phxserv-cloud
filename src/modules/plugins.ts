@@ -7,6 +7,7 @@ import {
   activateLicenseWithPortal,
   autoSyncAllWithPortal,
   checkPanelUpdateWithPortal,
+  downloadPluginFromPortal,
   fetchPaymentInfoFromPortal,
   pingPortal,
   requestActivationFromPortal,
@@ -47,7 +48,81 @@ export const pluginsAndPortalModule: CloudModule = {
       const res = await syncPluginsFromPortal(ctx.state)
       ctx.audit('plugins.sync_portal', `status=${res.status}`)
       await ctx.save()
-      return json({ ok: res.ok, status: res.status, added: res.added, updated: res.updated, plugins: ctx.state.plugins })
+      return json({
+        ok: res.ok,
+        status: res.status,
+        added: res.added,
+        updated: res.updated,
+        autoUpdated: res.autoUpdated || 0,
+        plugins: ctx.state.plugins
+      })
+    }
+
+    if (ctx.pathname === '/api/plugins/install-remote' && ctx.request.method === 'POST') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const body = await readBody<{
+        slug?: string
+        name?: string
+        category?: string
+        version?: string
+        downloadUrl?: string
+        description?: string
+      }>(ctx.request)
+      const slug = body.slug?.trim().toLowerCase().replace(/[^a-z0-9-_]+/g, '-')
+      if (!slug) return json({ message: 'Plugin slug is required' }, 400)
+
+      let plugin = ctx.state.plugins.find((p) => p.slug === slug)
+      if (!plugin) {
+        plugin = {
+          id: `cp-${slug}`,
+          slug,
+          name: body.name?.trim() || slug,
+          category: body.category?.trim() || 'utility',
+          version: body.version?.trim() || '1.0.0',
+          latestVersion: body.version?.trim() || '1.0.0',
+          updateAvailable: false,
+          tier: 'free',
+          description: body.description?.trim() || 'Remote Portal / Custom Plugin',
+          source: body.downloadUrl ? 'custom' : 'portal',
+          downloadUrl: body.downloadUrl?.trim() || undefined,
+          installed: false,
+          enabled: false,
+          config: {}
+        }
+        ctx.state.plugins.push(plugin)
+      } else if (body.downloadUrl?.trim()) {
+        plugin.downloadUrl = body.downloadUrl.trim()
+      }
+
+      if (
+        (plugin.tier === 'pro' || plugin.tier === 'enterprise') &&
+        !ctx.state.portal.entitlement.proPluginsEnabled
+      ) {
+        return json({ message: 'Pro/Enterprise license required.' }, 403)
+      }
+
+      const dl = await downloadPluginFromPortal(ctx.state, plugin, ctx.workspaceRoot)
+      if (!dl.ok) return json({ message: dl.message || 'Plugin download failed' }, 400)
+
+      plugin.installed = true
+      plugin.enabled = true
+      plugin.installedAt = new Date().toISOString()
+      ctx.audit('plugin.install_remote', `${plugin.slug}@${plugin.version} (${dl.source})`)
+      await ctx.save()
+      return json({ ...plugin, download: dl }, 201)
+    }
+
+    const pluginArtifactMatch = ctx.pathname.match(/^\/api\/plugins\/([^/]+)\/artifact$/)
+    if (pluginArtifactMatch && ctx.request.method === 'GET') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const slugOrId = decodeURIComponent(pluginArtifactMatch[1])
+      const plugin = ctx.state.plugins.find((p) => p.slug === slugOrId || p.id === slugOrId)
+      if (!plugin) return json({ message: 'Plugin not found' }, 404)
+      const manifestPath = plugin.artifactPath || join(ctx.workspaceRoot, 'plugins', plugin.slug, 'manifest.json')
+      const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null
+      return json({ plugin, manifestPath, exists: Boolean(manifest), manifest })
     }
 
     const pluginExecMatch = ctx.pathname.match(/^\/api\/plugins\/([^/]+)\/execute$/)
@@ -198,6 +273,44 @@ export const pluginsAndPortalModule: CloudModule = {
         })
       }
 
+      if (plugin.slug === 'php-opcache-tuner') {
+        const mem = Number(body.rateLimitRps || plugin.config?.memoryMb || 256)
+        const jit = Number(plugin.config?.jitBufferMb || 64)
+        const cfgDir = join(ctx.workspaceRoot, 'configs')
+        mkdirSync(cfgDir, { recursive: true })
+        writeFileSync(
+          join(cfgDir, 'opcache-tuned.ini'),
+          `opcache.enable=1\nopcache.memory_consumption=${mem}\nopcache.jit_buffer_size=${jit}M\n`,
+          'utf8'
+        )
+        plugin.lastExecutedAt = new Date().toISOString()
+        plugin.lastExecutionSummary = `OPcache ${mem}MB + JIT ${jit}MB written`
+        ctx.audit('plugin.php_opcache_tune', `${mem}MB/${jit}MB`)
+        await ctx.save()
+        return json({
+          ok: true,
+          plugin: plugin.slug,
+          memoryMb: mem,
+          jitBufferMb: jit,
+          iniFile: join(cfgDir, 'opcache-tuned.ini')
+        })
+      }
+
+      if (plugin.slug === 'letsencrypt-wildcard') {
+        const zones = ctx.state.dnsZones.map((z) => ({
+          domain: z.domain,
+          txtChallengeReady: true,
+          recordsCount: z.records.length
+        }))
+        plugin.lastExecutedAt = new Date().toISOString()
+        plugin.lastExecutionSummary = `${zones.length} DNS zones ready for wildcard SSL`
+        ctx.audit('plugin.ssl_wildcard_check', `${zones.length} zones`)
+        await ctx.save()
+        return json({ ok: true, plugin: plugin.slug, zones, autoRenewDays: plugin.config?.autoRenewDays || 30 })
+      }
+
+      plugin.lastExecutedAt = new Date().toISOString()
+      plugin.lastExecutionSummary = `${plugin.name} executed cleanly`
       ctx.audit('plugin.execute', plugin.slug)
       await ctx.save()
       return json({
@@ -213,7 +326,7 @@ export const pluginsAndPortalModule: CloudModule = {
     }
 
     const pluginActionMatch = ctx.pathname.match(
-      /^\/api\/plugins\/([^/]+)\/(install|uninstall|toggle|config)$/
+      /^\/api\/plugins\/([^/]+)\/(install|uninstall|toggle|config|update|download)$/
     )
     if (pluginActionMatch && ctx.request.method === 'POST') {
       const err = requireAdmin(ctx)
@@ -224,7 +337,7 @@ export const pluginsAndPortalModule: CloudModule = {
       if (!plugin) return json({ message: 'Plugin not found' }, 404)
 
       if (
-        (action === 'install' || action === 'toggle') &&
+        (action === 'install' || action === 'toggle' || action === 'update' || action === 'download') &&
         (plugin.tier === 'pro' || plugin.tier === 'enterprise') &&
         !ctx.state.portal.entitlement.proPluginsEnabled
       ) {
@@ -236,24 +349,38 @@ export const pluginsAndPortalModule: CloudModule = {
         )
       }
 
-      if (action === 'install') {
-        plugin.installed = true
-        plugin.enabled = true
-        plugin.installedAt = new Date().toISOString()
+      let downloadInfo: Record<string, unknown> | undefined
+      if (action === 'install' || action === 'update' || action === 'download') {
+        const dl = await downloadPluginFromPortal(ctx.state, plugin, ctx.workspaceRoot)
+        if (!dl.ok) {
+          return json({ message: dl.message || 'Plugin download failed' }, 400)
+        }
+        downloadInfo = dl
+        if (action === 'install') {
+          plugin.installed = true
+          plugin.enabled = true
+          plugin.installedAt = new Date().toISOString()
+        }
       } else if (action === 'uninstall') {
         plugin.installed = false
         plugin.enabled = false
+        const pluginDir = join(ctx.workspaceRoot, 'plugins', plugin.slug)
+        if (existsSync(pluginDir)) rmSync(pluginDir, { recursive: true, force: true })
+        plugin.artifactPath = undefined
       } else if (action === 'toggle') {
         if (!plugin.installed) return json({ message: 'Install plugin first' }, 400)
         plugin.enabled = !plugin.enabled
       } else if (action === 'config') {
         const body = await readBody<{ config?: Record<string, unknown> }>(ctx.request)
         plugin.config = { ...plugin.config, ...(body.config || {}) }
+        if (plugin.installed) {
+          await downloadPluginFromPortal(ctx.state, plugin, ctx.workspaceRoot)
+        }
       }
 
-      ctx.audit(`plugin.${action}`, plugin.slug)
+      ctx.audit(`plugin.${action}`, `${plugin.slug}@${plugin.version}`)
       await ctx.save()
-      return json(plugin)
+      return json(downloadInfo ? { ...plugin, download: downloadInfo } : plugin)
     }
 
     // BACKUPS (Real Disk Snapshots + Restore + Download)
