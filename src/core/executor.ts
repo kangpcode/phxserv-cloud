@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { resolveSafeSubpath } from './http'
 
 const execFileAsync = promisify(execFile)
 
@@ -308,11 +309,16 @@ export async function executeWorkspaceCommand(
   execMode: 'dry-run' | 'systemd',
   workspaceRoot: string,
   rawCommand: string,
-  timeoutMs = 8000
+  timeoutMs = 8000,
+  cwdRel = ''
 ): Promise<ExecCommandResult> {
   const started = Date.now()
   const command = rawCommand.trim()
   mkdirSync(workspaceRoot, { recursive: true })
+  let cwd = workspaceRoot
+  if (cwdRel && cwdRel.trim()) {
+    try { cwd = resolveSafeSubpath(workspaceRoot, cwdRel) } catch { cwd = workspaceRoot }
+  }
 
   if (!command) {
     return {
@@ -328,7 +334,7 @@ export async function executeWorkspaceCommand(
   if (execMode === 'systemd') {
     try {
       const { stdout, stderr } = await execFileAsync('/bin/sh', ['-c', command], {
-        cwd: workspaceRoot,
+        cwd,
         timeout: timeoutMs,
         maxBuffer: 256 * 1024
       })

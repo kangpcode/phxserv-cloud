@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { readdirSync, statSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { randomId } from '../core/auth'
 import {
@@ -8,7 +9,7 @@ import {
   probeHostService,
   signalHostProcess
 } from '../core/executor'
-import { json, readBody, requireAdmin } from '../core/http'
+import { json, readBody, requireAdmin, resolveSafeSubpath } from '../core/http'
 import type { CloudModule, ContainerItem } from '../types'
 
 const execFileAsync = promisify(execFile)
@@ -45,16 +46,37 @@ export const systemOpsModule: CloudModule = {
       return json(res)
     }
 
+    if (ctx.pathname === '/api/system/terminal/browse' && ctx.request.method === 'GET') {
+      const err = requireAdmin(ctx)
+      if (err) return err
+      const rel = ctx.url.searchParams.get('path') || ''
+      try {
+        const target = resolveSafeSubpath(ctx.workspaceRoot, rel)
+        const st = statSync(target)
+        if (st.isFile()) {
+          return json({ kind: 'file', path: rel.replace(/^\/+/, ''), name: target.split('/').pop() || '' })
+        }
+        const entries = readdirSync(target, { withFileTypes: true }).map((ent) => {
+          const s = statSync(target + '/' + ent.name)
+          return { name: ent.name, kind: ent.isDirectory() ? 'dir' : 'file', size: s.size }
+        })
+        return json({ kind: 'dir', path: rel.replace(/^\/+/, ''), entries })
+      } catch (e: any) {
+        return json({ message: e?.message || 'Browse failed' }, 400)
+      }
+    }
+
     if (ctx.pathname === '/api/system/terminal' && ctx.request.method === 'POST') {
       const err = requireAdmin(ctx)
       if (err) return err
-      const body = await readBody<{ command?: string }>(ctx.request)
+      const body = await readBody<{ command?: string; cwd?: string }>(ctx.request)
       if (!body.command?.trim()) return json({ message: 'Command required' }, 400)
       const res = await executeWorkspaceCommand(
         ctx.state.panelSettings.execMode,
         ctx.workspaceRoot,
         body.command,
-        8000
+        8000,
+        body.cwd || ''
       )
       ctx.audit('system.terminal', body.command.trim().slice(0, 80))
       await ctx.save()
