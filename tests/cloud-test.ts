@@ -486,7 +486,7 @@ async function runTests() {
             JSON.stringify({
               code: 200,
               data: {
-                version: '1.1.3',
+                version: '1.3.0',
                 updateAvailable: true,
                 releaseUrl: 'https://github.com/kangpcode/phoenixserv/releases/tag/phxserv-cloud-v1.1.3'
               }
@@ -547,7 +547,7 @@ async function runTests() {
         catalog: { autoAddedCount: number }
       }
       assert.equal(autoSyncJson.panelUpdate.updateAvailable, true)
-      assert.equal(autoSyncJson.panelUpdate.latestVersion, '1.1.3')
+      assert.equal(autoSyncJson.panelUpdate.latestVersion, '1.3.0')
       assert.ok(autoSyncJson.catalog.autoAddedCount >= 1)
 
       const upgPhp = await callApp(app, '/api/services/svc_php83/upgrade-latest', {
