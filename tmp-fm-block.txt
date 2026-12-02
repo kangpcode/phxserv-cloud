@@ -1,0 +1,276 @@
+    let FM_SEARCH_TIMER = 0;
+    let FM_DIRTY = false;
+
+    function fmJoin(base, name) {
+      return base ? (base.replace(/\/+$/, '') + '/' + name) : name;
+    }
+    function fmSize(bytes) {
+      if (bytes === null || bytes === undefined || isNaN(bytes)) return '-';
+      var n = Number(bytes);
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+      return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+    }
+    function fmDate(iso) {
+      return iso ? String(iso).slice(0, 16).replace('T', ' ') : '-';
+    }
+    function fmIcon(ent) {
+      if (ent.kind === 'dir') return 'DIR';
+      var n = String(ent.name || '').toLowerCase();
+      if (/\.(png|jpe?g|gif|webp|svg|ico)$/.test(n)) return 'IMG';
+      if (/\.(zip|tar|gz|tgz|rar|7z)$/.test(n)) return 'ZIP';
+      if (/\.(js|ts|mjs|cjs|jsx|tsx|php|py|go|rs|java|rb|sh|conf|ini|ya?ml|json)$/.test(n)) return 'CFG';
+      return 'TXT';
+    }
+    function fmCrumbs() {
+      var box = document.getElementById('fm-breadcrumbs');
+      if (!box) return;
+      var parts = CURRENT_DIR.split('/').filter(Boolean);
+      var acc = '';
+      var html = '<button type="button" data-fm-crumb="">root</button>';
+      parts.forEach(function (p) {
+        acc = acc ? acc + '/' + p : p;
+        html += '<span class="sep">/</span><button type="button" data-fm-crumb="' + esc(acc) + '">' + esc(p) + '</button>';
+      });
+      box.innerHTML = html;
+    }
+    function fmRenderEntries(entries, basePath) {
+      var tbody = document.getElementById('fm-tbody');
+      var list = (entries || []).slice().sort(function (a, b) {
+        if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
+        return String(a.name).localeCompare(String(b.name));
+      });
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">This folder is empty. Upload a file or create one above.</div></td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map(function (ent) {
+        var p = ent.path || fmJoin(basePath, ent.name);
+        var editable = ent.kind === 'file';
+        return '<tr>' +
+          '<td><div class="fm-name"><span class="fm-icon">' + fmIcon(ent) + '</span>' +
+          '<button type="button" class="link" data-fm="open" data-kind="' + esc(ent.kind) + '" data-path="' + esc(p) + '">' + esc(ent.name) + '</button></div></td>' +
+          '<td>' + (ent.kind === 'dir' ? '-' : esc(fmSize(ent.size))) + '</td>' +
+          '<td class="muted">' + esc(fmDate(ent.updatedAt)) + '</td>' +
+          '<td><code>' + esc(ent.mode || '-') + '</code></td>' +
+          '<td><div class="fm-actions">' +
+          (editable ? '<button class="xs" data-fm="download" data-path="' + esc(p) + '">Download</button>' +
+            '<button class="xs" data-fm="edit" data-path="' + esc(p) + '">Edit</button>' : '') +
+          '<button class="xs" data-fm="rename" data-path="' + esc(p) + '">Rename</button>' +
+          '<button class="xs" data-fm="copy" data-path="' + esc(p) + '">Copy</button>' +
+          '<button class="xs" data-fm="chmod" data-path="' + esc(p) + '">Perm</button>' +
+          '<button class="xs danger" data-fm="delete" data-path="' + esc(p) + '">Del</button>' +
+          '</div></td></tr>';
+      }).join('');
+    }
+    async function loadFiles(relPath) {
+      if (typeof relPath === 'string') {
+        CURRENT_DIR = relPath.replace(/^\/+/, '');
+      } else {
+        CURRENT_DIR = CURRENT_DIR.replace(/^\/+/, '');
+      }
+      document.getElementById('fm-crumb').textContent = '/' + CURRENT_DIR;
+      fmCrumbs();
+      try {
+        var res = await api('/api/hosting/files?path=' + encodeURIComponent(CURRENT_DIR));
+        if (res.kind === 'file') {
+          await fmEdit(res.path);
+          return;
+        }
+        fmRenderEntries(res.entries || [], CURRENT_DIR);
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    function fmUp() {
+      var parts = CURRENT_DIR.split('/').filter(Boolean);
+      parts.pop();
+      loadFiles(parts.join('/'));
+    }
+    async function fmMkdir() {
+      var n = document.getElementById('fm-new-name').value.trim();
+      if (!n) { toast('Enter a folder name first', 'warn'); return; }
+      try {
+        await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: fmJoin(CURRENT_DIR, n), mkdir: true }) });
+        document.getElementById('fm-new-name').value = '';
+        toast('Folder created', 'ok');
+        await loadFiles(CURRENT_DIR);
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    async function fmNewFile() {
+      var n = document.getElementById('fm-new-name').value.trim();
+      if (!n) { toast('Enter a filename first', 'warn'); return; }
+      try {
+        await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: fmJoin(CURRENT_DIR, n), content: '' }) });
+        document.getElementById('fm-new-name').value = '';
+        toast('File created', 'ok');
+        await loadFiles(CURRENT_DIR);
+        await fmEdit(fmJoin(CURRENT_DIR, n));
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    async function fmEdit(path) {
+      try {
+        var res = await api('/api/hosting/files?path=' + encodeURIComponent(path));
+        if (res.kind !== 'file') { await loadFiles(path); return; }
+        if (res.binary) { toast('Binary file — download it instead of editing', 'warn'); return; }
+        if (res.editable === false) { toast('File is too large for the inline editor', 'warn'); return; }
+        EDITING_FILE = res.path;
+        var ta = document.getElementById('fm-editor');
+        ta.value = res.content || '';
+        document.getElementById('fm-editing-path').textContent = '/' + res.path;
+        document.getElementById('fm-editor-meta').textContent = (res.size ? fmSize(res.size) : 'UTF-8') + ' · UTF-8';
+        document.getElementById('fm-editor-box').classList.remove('hidden');
+        fmUpdateGutter();
+        FM_DIRTY = false;
+        ta.scrollTop = 0;
+        ta.focus();
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    function fmUpdateGutter() {
+      var ta = document.getElementById('fm-editor');
+      var gutter = document.getElementById('fm-gutter');
+      if (!ta || !gutter) return;
+      var count = ta.value.split('\n').length;
+      var out = '';
+      for (var i = 1; i <= count; i++) out += i + '\n';
+      gutter.textContent = out;
+      document.getElementById('fm-editor-foot').textContent = count + ' lines · Ctrl+S saves · Tab inserts two spaces';
+      FM_DIRTY = true;
+      fmSyncScroll();
+    }
+    function fmSyncScroll() {
+      var ta = document.getElementById('fm-editor');
+      var gutter = document.getElementById('fm-gutter');
+      if (ta && gutter) gutter.style.transform = 'translateY(' + (-ta.scrollTop) + 'px)';
+    }
+    function fmToggleWrap() {
+      var ta = document.getElementById('fm-editor');
+      var wrap = document.getElementById('fm-wrap');
+      ta.classList.toggle('wrap', wrap.checked);
+    }
+    function fmCloseEditor() {
+      if (FM_DIRTY && !window.confirm('Discard unsaved changes?')) return;
+      document.getElementById('fm-editor-box').classList.add('hidden');
+      EDITING_FILE = '';
+      FM_DIRTY = false;
+    }
+    async function fmSaveFile() {
+      if (!EDITING_FILE) return;
+      try {
+        await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: EDITING_FILE, content: document.getElementById('fm-editor').value }) });
+        FM_DIRTY = false;
+        toast('Saved /' + EDITING_FILE, 'ok');
+        await loadFiles(CURRENT_DIR);
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    async function fmUpload(input) {
+      var file = input.files && input.files[0];
+      if (!file) return;
+      var target = fmJoin(CURRENT_DIR, file.name);
+      try {
+        var res = await fetch('/api/hosting/files/upload?path=' + encodeURIComponent(target), {
+          method: 'POST',
+          headers: { 'content-type': 'application/octet-stream' },
+          body: file
+        });
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) throw new Error(data.message || 'Upload failed');
+        toast('Uploaded ' + file.name, 'ok');
+        await loadFiles(CURRENT_DIR);
+      } catch (err) { toast(err.message, 'danger'); }
+      finally { input.value = ''; }
+    }
+    function fmRename(rel) {
+      openModal('Rename / Move Item',
+        '<div class="field"><label>New relative path</label><input id="fm-ren-to" value="' + esc(rel) + '" /></div>' +
+        '<div class="row" style="margin-top:10px;justify-content:flex-end;"><button class="secondary" onclick="closeModal()">Cancel</button><button class="primary" id="fm-ren-btn">Rename</button></div>');
+      document.getElementById('fm-ren-btn').onclick = async function () {
+        try {
+          await api('/api/hosting/files/rename', { method: 'POST', body: JSON.stringify({ from: rel, to: document.getElementById('fm-ren-to').value.trim() }) });
+          closeModal();
+          toast('Renamed', 'ok');
+          await loadFiles(CURRENT_DIR);
+        } catch (err) { toast(err.message, 'danger'); }
+      };
+    }
+    function fmCopy(rel) {
+      openModal('Copy Item',
+        '<div class="field"><label>Destination relative path</label><input id="fm-copy-to" value="' + esc(rel + '.copy') + '" /></div>' +
+        '<div class="row" style="margin-top:10px;justify-content:flex-end;"><button class="secondary" onclick="closeModal()">Cancel</button><button class="primary" id="fm-copy-btn">Copy</button></div>');
+      document.getElementById('fm-copy-btn').onclick = async function () {
+        try {
+          await api('/api/hosting/files/copy', { method: 'POST', body: JSON.stringify({ from: rel, to: document.getElementById('fm-copy-to').value.trim() }) });
+          closeModal();
+          toast('Copied', 'ok');
+          await loadFiles(CURRENT_DIR);
+        } catch (err) { toast(err.message, 'danger'); }
+      };
+    }
+    function fmChmod(rel) {
+      openModal('Change Permissions',
+        '<div class="field"><label>Octal mode (example 644 or 755)</label><input id="fm-chmod-mode" value="644" /></div>' +
+        '<div class="row" style="margin-top:10px;justify-content:flex-end;"><button class="secondary" onclick="closeModal()">Cancel</button><button class="primary" id="fm-chmod-btn">Apply</button></div>');
+      document.getElementById('fm-chmod-btn').onclick = async function () {
+        try {
+          await api('/api/hosting/files/chmod', { method: 'POST', body: JSON.stringify({ path: rel, mode: document.getElementById('fm-chmod-mode').value.trim() }) });
+          closeModal();
+          toast('Permissions updated', 'ok');
+          await loadFiles(CURRENT_DIR);
+        } catch (err) { toast(err.message, 'danger'); }
+      };
+    }
+    function fmDelete(rel) {
+      confirmDialog('Delete Item', 'Delete ' + rel + '? Directories are removed recursively.', async function () {
+        try {
+          await api('/api/hosting/files?path=' + encodeURIComponent(rel), { method: 'DELETE' });
+          toast('Deleted', 'ok');
+          await loadFiles(CURRENT_DIR);
+        } catch (err) { toast(err.message, 'danger'); }
+      });
+    }
+    function fmSearch() {
+      clearTimeout(FM_SEARCH_TIMER);
+      FM_SEARCH_TIMER = setTimeout(async function () {
+        var q = document.getElementById('fm-search').value.trim();
+        if (!q) { await loadFiles(CURRENT_DIR); return; }
+        try {
+          var res = await api('/api/hosting/files/search', { method: 'POST', body: JSON.stringify({ path: CURRENT_DIR, query: q }) });
+          document.getElementById('fm-crumb').textContent = 'Search "' + q + '" · ' + res.results.length + ' match(es)';
+          fmRenderEntries(res.results, '');
+        } catch (err) { toast(err.message, 'danger'); }
+      }, 320);
+    }
+    document.getElementById('fm-tbody').addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-fm]');
+      if (!btn) return;
+      var action = btn.getAttribute('data-fm');
+      var path = btn.getAttribute('data-path') || '';
+      if (action === 'open') {
+        if (btn.getAttribute('data-kind') === 'dir') loadFiles(path);
+        else fmEdit(path);
+      } else if (action === 'download') {
+        window.open('/api/hosting/files/download?path=' + encodeURIComponent(path), '_blank');
+      } else if (action === 'edit') fmEdit(path);
+      else if (action === 'rename') fmRename(path);
+      else if (action === 'copy') fmCopy(path);
+      else if (action === 'chmod') fmChmod(path);
+      else if (action === 'delete') fmDelete(path);
+    });
+    document.getElementById('fm-breadcrumbs').addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-fm-crumb]');
+      if (btn) loadFiles(btn.getAttribute('data-fm-crumb'));
+    });
+    document.getElementById('fm-editor').addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        fmSaveFile();
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        var ta = e.target;
+        var start = ta.selectionStart;
+        var end = ta.selectionEnd;
+        ta.value = ta.value.slice(0, start) + '  ' + ta.value.slice(end);
+        ta.selectionStart = ta.selectionEnd = start + 2;
+        fmUpdateGutter();
+      }
+    });

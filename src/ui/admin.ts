@@ -91,6 +91,47 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       <section class="tab-panel" id="tab-overview">
         <div class="grid grid-4" id="telemetry-cards"></div>
         <div class="grid grid-2" style="margin-top:14px;">
+          <div class="card chart-card">
+            <div class="card-header">
+              <div>
+                <h3>Live Performance Telemetry</h3>
+                <div class="muted">CPU load &amp; memory pressure sampled from this host</div>
+              </div>
+              <div class="row"><span class="live-dot"></span><span class="muted" id="chart-updated">connecting…</span></div>
+            </div>
+            <div class="row" style="gap:16px;margin-bottom:8px;">
+              <span class="legend-item"><span class="legend-swatch cpu"></span>CPU load</span>
+              <span class="legend-item"><span class="legend-swatch mem"></span>Memory</span>
+            </div>
+            <div id="perf-chart" class="chart-board" style="height:172px;"></div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <h3>Capacity Gauges</h3>
+              <span class="pill info" id="gauge-node">node</span>
+            </div>
+            <div class="gauge-row">
+              <div class="gauge">
+                <svg viewBox="0 0 120 120" class="gauge-svg">
+                  <circle class="gauge-track" cx="60" cy="60" r="48"></circle>
+                  <circle class="gauge-ring" id="gauge-mem-ring" cx="60" cy="60" r="48" stroke="#38bdf8" stroke-dasharray="301.6" stroke-dashoffset="301.6"></circle>
+                </svg>
+                <div class="gauge-center"><div class="gauge-val" id="gauge-mem-val">--</div><div class="gauge-label">MEMORY</div></div>
+                <div class="muted" id="gauge-mem-sub">waiting…</div>
+              </div>
+              <div class="gauge">
+                <svg viewBox="0 0 120 120" class="gauge-svg">
+                  <circle class="gauge-track" cx="60" cy="60" r="48"></circle>
+                  <circle class="gauge-ring" id="gauge-disk-ring" cx="60" cy="60" r="48" stroke="#a78bfa" stroke-dasharray="301.6" stroke-dashoffset="301.6"></circle>
+                </svg>
+                <div class="gauge-center"><div class="gauge-val" id="gauge-disk-val">--</div><div class="gauge-label">DISK</div></div>
+                <div class="muted" id="gauge-disk-sub">waiting…</div>
+              </div>
+            </div>
+            <div class="muted" id="gauge-foot" style="margin-top:10px;">Awaiting first sample…</div>
+          </div>
+        </div>
+        <div class="grid grid-2" style="margin-top:14px;">
           <div class="card">
             <div class="card-header">
               <h3>License &amp; Portal Entitlement</h3>
@@ -328,11 +369,22 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
                 <button type="button" class="xs" onclick="quickTerm('ls -la')">ls -la</button>
               </div>
             </div>
-            <form id="form-terminal" class="row" style="margin-bottom:10px;">
-              <input id="term-cmd" placeholder="e.g. ls -la, df -h, uname -a, nginx -v" style="flex:1;" />
-              <button type="submit" class="primary">Run</button>
-            </form>
-            <div id="term-out" class="term-out">PhoeniXServ Cloud Console ready. Type a diagnostic or system command above.</div>
+            <div class="term-shell">
+              <div class="term-head">
+                <span class="live-dot"></span>
+                <span class="term-cwd" id="term-cwd">~</span>
+                <span class="pill ${state.panelSettings.execMode === 'systemd' ? 'ok' : 'warn'}" id="term-mode-pill">${escapeHtml(state.panelSettings.execMode)}</span>
+                <span style="flex:1;"></span>
+                <button type="button" class="xs" onclick="termClear()">Clear</button>
+              </div>
+              <div id="term-out" class="term-body">PhoeniXServ Cloud console ready. Commands run in the panel workspace root.</div>
+              <form id="form-terminal" class="term-input-row">
+                <span class="term-prompt">$</span>
+                <input id="term-cmd" autocomplete="off" spellcheck="false" placeholder="type a command, e.g. ls -la" />
+                <button type="submit" class="primary sm">Run</button>
+              </form>
+              <div class="muted" style="padding:0 12px 9px;">↑ / ↓ history · Tab path completion · Ctrl+L clear · cd to change directory</div>
+            </div>
           </div>
         </div>
       </section>
