@@ -1346,7 +1346,8 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
         <button class="active" data-tab="overview">Account Overview</button>
         <button data-tab="sites">My Websites & SSL</button>
         <button data-tab="dns">DNS & Email Mailboxes</button>
-        <button data-tab="databases">Databases, FTP & Files</button>
+        <button data-tab="databases">Databases</button>
+        <button data-tab="ftp">FTP Accounts</button>
         <button data-tab="billing">Orders, Invoices & Tickets</button>
       </nav>
 
@@ -1421,15 +1422,18 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
             </form>
             <table><thead><tr><th>Name</th><th>Engine</th><th>Port</th><th></th></tr></thead><tbody id="cdb-tbody"></tbody></table>
           </div>
-          <div class="card">
-            <h3>My FTP Accounts</h3>
-            <form id="cform-ftp" class="form-grid" style="margin-bottom:10px;">
-              <div class="field"><label>Username</label><input id="cftp-user" placeholder="cftp" required /></div>
-              <div class="field"><label>Password</label><input id="cftp-pass" type="password" value="ftp12345" required /></div>
-              <div><button type="submit" class="primary">Create FTP</button></div>
-            </form>
-            <table><thead><tr><th>Username</th><th>Home</th><th></th></tr></thead><tbody id="cftp-tbody"></tbody></table>
-          </div>
+        </div>
+      </section>
+
+      <section class="c-tab hidden" id="ctab-ftp">
+        <div class="card">
+          <h3>My FTP Accounts</h3>
+          <form id="cform-ftp" class="form-grid" style="margin-bottom:10px;">
+            <div class="field"><label>Username</label><input id="cftp-user" placeholder="cftp" required /></div>
+            <div class="field"><label>Password</label><input id="cftp-pass" type="password" value="ftp12345" required /></div>
+            <div><button type="submit" class="primary">Create FTP</button></div>
+          </form>
+          <table><thead><tr><th>Username</th><th>Home</th><th></th></tr></thead><tbody id="cftp-tbody"></tbody></table>
         </div>
       </section>
 
