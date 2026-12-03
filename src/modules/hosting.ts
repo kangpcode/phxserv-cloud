@@ -429,6 +429,38 @@ export const hostingModule: CloudModule = {
       return json({ ok: true, filename: `${item.name}.sql`, sqlBase64: out, mode: res.mode })
     }
 
+    // Execute SQL query against a database
+    const dbQueryMatch = ctx.pathname.match(/^\/api\/hosting\/databases\/([^/]+)\/query$/)
+    if (dbQueryMatch && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(dbQueryMatch[1])
+      const item = ctx.state.databases.find((d) => d.id === id)
+      if (!item) return json({ message: 'Database not found' }, 404)
+      if (!canAccessTenant(ctx, item.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const body = await readBody<{ sql?: string }>(ctx.request)
+      if (!body.sql?.trim()) return json({ message: 'sql required' }, 400)
+      const tmpRel = `.query-${item.id}.sql`
+      const outRel = `.query-${item.id}.out`
+      writeFileSync(join(ctx.workspaceRoot, tmpRel), body.sql, 'utf8')
+      const cmd =
+        item.engine === 'postgresql'
+          ? `psql -h ${item.host} -p ${item.port} -U ${item.username} -d ${item.name} -f ${tmpRel}`
+          : `mysql -h ${item.host} -P ${item.port} -u ${item.username} ${item.name} < ${tmpRel}`
+      const res = await runDb(`${cmd} > ${outRel} 2>&1`, 30000)
+      let output = ''
+      try {
+        output = readFileSync(join(ctx.workspaceRoot, outRel), 'utf8')
+      } catch {
+        // ignore missing output
+      }
+      rmSync(join(ctx.workspaceRoot, tmpRel), { force: true })
+      rmSync(join(ctx.workspaceRoot, outRel), { force: true })
+      ctx.audit('db.query', item.name)
+      await ctx.save()
+      return json({ ok: res.ok, mode: res.mode, output, stderr: res.stderr })
+    }
+
     // phpMyAdmin / pgAdmin link
     const dbPmaMatch = ctx.pathname.match(/^\/api\/hosting\/databases\/([^/]+)\/phpmyadmin$/)
     if (dbPmaMatch && ctx.request.method === 'GET') {
@@ -438,6 +470,8 @@ export const hostingModule: CloudModule = {
       const item = ctx.state.databases.find((d) => d.id === id)
       if (!item) return json({ message: 'Database not found' }, 404)
       if (!canAccessTenant(ctx, item.tenantId)) return json({ message: 'Forbidden' }, 403)
+      ctx.audit('db.phpmyadmin', item.name)
+      await ctx.save()
       const url =
         item.engine === 'postgresql'
           ? `http://${item.host}:${item.port}/pgadmin`
@@ -495,7 +529,8 @@ export const hostingModule: CloudModule = {
       const idx = ctx.state.ftpAccounts.findIndex((f) => f.id === id)
       if (idx === -1) return json({ message: 'FTP account not found' }, 404)
       if (!canAccessTenant(ctx, ctx.state.ftpAccounts[idx].tenantId)) return json({ message: 'Forbidden' }, 403)
-      ctx.state.ftpAccounts.splice(idx, 1)
+      const [removedFtp] = ctx.state.ftpAccounts.splice(idx, 1)
+      ctx.audit('ftp.delete', removedFtp?.username || id)
       await ctx.save()
       return json({ ok: true })
     }
@@ -534,6 +569,8 @@ export const hostingModule: CloudModule = {
           const st = statSync(target)
           if (!st.isFile()) return json({ message: 'Path is not a file' }, 400)
           const name = rel.split('/').pop() || 'file.txt'
+          ctx.audit('files.download', rel)
+          await ctx.save()
           return new Response(readFileSync(target), {
             status: 200,
             headers: {
@@ -796,6 +833,33 @@ export const hostingModule: CloudModule = {
         }
       }
 
+      if (ctx.pathname === '/api/hosting/files/paste' && ctx.request.method === 'POST') {
+        const body = await readBody<{ from?: string; to?: string; mode?: 'copy' | 'move' }>(ctx.request)
+        if (!body.from?.trim() || !body.to?.trim()) return json({ message: 'from and to paths required' }, 400)
+        try {
+          const srcPath = resolveSafeSubpath(scopeRoot, body.from)
+          const dstPath = resolveSafeSubpath(scopeRoot, body.to)
+          mkdirSync(dirname(dstPath), { recursive: true })
+          if (body.mode === 'move') {
+            renameSync(srcPath, dstPath)
+          } else {
+            const st = statSync(srcPath)
+            if (st.isDirectory()) {
+              // recursive copy via cp -r in system mode; fallback to copyFileSync for files
+              const res = await runInScope(`cp -r ${JSON.stringify(body.from)} ${JSON.stringify(body.to)}`)
+              if (!res.ok) return json({ message: res.stderr || 'Paste failed' }, 400)
+            } else {
+              copyFileSync(srcPath, dstPath)
+            }
+          }
+          ctx.audit('files.paste', `${body.from} -> ${body.to} (${body.mode || 'copy'})`)
+          await ctx.save()
+          return json({ ok: true, from: body.from, to: body.to, mode: body.mode || 'copy' })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Paste failed' }, 400)
+        }
+      }
+
       if (ctx.pathname === '/api/hosting/files' && ctx.request.method === 'DELETE') {
         const rel = ctx.url.searchParams.get('path') || ''
         if (!rel.trim()) return json({ message: 'Cannot delete root' }, 400)
@@ -868,6 +932,24 @@ export const hostingModule: CloudModule = {
       return json({ ...job, execution: execRes })
     }
 
+    const cronPatchMatch = ctx.pathname.match(/^\/api\/hosting\/cron\/([^/]+)$/)
+    if (cronPatchMatch && ctx.request.method === 'PATCH') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(cronPatchMatch[1])
+      const job = ctx.state.cronJobs.find((c) => c.id === id)
+      if (!job) return json({ message: 'Cron job not found' }, 404)
+      if (!canAccessTenant(ctx, job.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const body = await readBody<{ name?: string; schedule?: string; command?: string; enabled?: boolean }>(ctx.request)
+      if (body.name?.trim()) job.name = body.name.trim()
+      if (body.schedule?.trim()) job.schedule = body.schedule.trim()
+      if (body.command?.trim()) job.command = body.command.trim()
+      if (typeof body.enabled === 'boolean') job.enabled = body.enabled
+      ctx.audit('cron.update', job.name)
+      await ctx.save()
+      return json(job)
+    }
+
     const cronMatch = ctx.pathname.match(/^\/api\/hosting\/cron\/([^/]+)$/)
     if (cronMatch && ctx.request.method === 'DELETE') {
       const err = requireAuth(ctx)
@@ -876,7 +958,8 @@ export const hostingModule: CloudModule = {
       const idx = ctx.state.cronJobs.findIndex((c) => c.id === id)
       if (idx === -1) return json({ message: 'Cron job not found' }, 404)
       if (!canAccessTenant(ctx, ctx.state.cronJobs[idx].tenantId)) return json({ message: 'Forbidden' }, 403)
-      ctx.state.cronJobs.splice(idx, 1)
+      const [removedCron] = ctx.state.cronJobs.splice(idx, 1)
+      ctx.audit('cron.delete', removedCron?.name || id)
       await ctx.save()
       return json({ ok: true })
     }

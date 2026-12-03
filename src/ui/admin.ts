@@ -13,6 +13,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
   <title>${escapeHtml(state.panelSettings.panelName)} — Cloud Admin</title>
   <link rel="icon" href="${CLOUD_FAVICON}" />
   <style>${SHARED_STYLES}</style>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs/loader.js"></script>
 </head>
 <body>
   <div class="layout">
@@ -36,7 +37,8 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
           <button data-tab="services"><span class="nav-left"><span>Runtimes, Logs &amp; Config</span></span><span class="pill info" id="nav-svc-count">0</span></button>
           <button data-tab="databases"><span class="nav-left"><span>Databases</span></span><span class="pill" id="nav-db-count">0</span></button>
           <button data-tab="ftp"><span class="nav-left"><span>FTP Accounts</span></span><span class="pill" id="nav-ftp-count">0</span></button>
-          <button data-tab="files"><span class="nav-left"><span>Files &amp; Cron Runner</span></span></button>
+          <button data-tab="files"><span class="nav-left"><span>File Manager</span></span></button>
+          <button data-tab="cron"><span class="nav-left"><span>Cron Jobs</span></span></button>
           <button data-tab="docker"><span class="nav-left"><span>Docker &amp; Web Console</span></span></button>
           <button data-tab="security"><span class="nav-left"><span>Firewall &amp; Real Backups</span></span></button>
 
@@ -304,55 +306,58 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         </div>
       </section>
 
-      <!-- TAB: FILES & CRON -->
+      <!-- TAB: FILE MANAGER -->
       <section class="tab-panel hidden" id="tab-files">
-        <div class="grid grid-2">
-          <div class="card">
-            <div class="card-header">
-              <h3>File Manager</h3>
-              <span class="muted" id="fm-crumb">/</span>
-            </div>
-            <div class="row" style="margin-bottom:10px; gap:6px; flex-wrap:wrap;">
-              <button class="sm" onclick="fmUp()">Up</button>
-              <button class="sm" onclick="fmReload()">Reload</button>
-              <button class="sm" onclick="fmToggleHidden()">Hidden</button>
-              <input id="fm-search" placeholder="Search files" style="flex:1; min-width:140px;" oninput="fmSearch()" />
-              <input id="fm-path" placeholder="Relative path (empty = root)" style="flex:2; min-width:180px;" />
-              <button class="sm primary" onclick="loadFiles()">Open</button>
-            </div>
-            <div class="row" style="margin-bottom:10px; gap:6px; flex-wrap:wrap;">
-              <input id="fm-new-name" placeholder="folder or filename.txt" style="flex:1;" />
-              <button class="sm" onclick="fmMkdir()">+ Folder</button>
-              <button class="sm success" onclick="fmNewFile()">+ File</button>
-              <label class="sm" style="cursor:pointer; padding:6px 10px; border:1px solid var(--line); border-radius:6px;">Upload <input type="file" id="fm-upload" multiple hidden onchange="fmUpload(this)" /></label>
-            </div>
-            <div id="fm-breadcrumbs" class="row" style="margin-bottom:8px; gap:4px; flex-wrap:wrap;"></div>
-            <div class="table-wrap" style="max-height:320px;overflow:auto;">
-              <table><thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Modified</th><th>Mode</th><th>Actions</th></tr></thead><tbody id="fm-tbody"></tbody></table>
-            </div>
-            <div id="fm-editor-box" class="hidden" style="margin-top:12px;">
-              <div class="row between" style="margin-bottom:6px;">
-                <strong id="fm-editing-path"></strong>
-                <div class="row">
-                  <button class="sm primary" onclick="fmSaveFile()">Save File</button>
-                  <button class="sm secondary" onclick="document.getElementById('fm-editor-box').classList.add('hidden')">Close</button>
-                </div>
-              </div>
-              <textarea id="fm-editor" rows="12" class="mono"></textarea>
-            </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>File Manager (cPanel-style)</h3>
+            <span class="muted" id="fm-crumb">/</span>
           </div>
-
-          <div class="card">
-            <h3>Cron Scheduler (Live Runner)</h3>
-            <form id="form-add-cron" class="form-grid" style="margin-bottom:14px;">
-              <div class="field"><label>Name</label><input id="cron-name" placeholder="Queue Worker" required /></div>
-              <div class="field"><label>Schedule</label><input id="cron-sched" value="*/5 * * * *" required /></div>
-              <div class="field"><label>Command</label><input id="cron-cmd" placeholder="php -v" required /></div>
-              <div><button type="submit" class="primary" style="width:100%;">Add Cron</button></div>
-            </form>
-            <div class="table-wrap">
-              <table><thead><tr><th>Name</th><th>Schedule</th><th>Last Output</th><th>Actions</th></tr></thead><tbody id="cron-tbody"></tbody></table>
+          <div class="row" style="margin-bottom:10px; gap:6px; flex-wrap:wrap;">
+            <button class="sm" onclick="fmUp()">Up</button>
+            <button class="sm" onclick="fmReload()">Reload</button>
+            <button class="sm" onclick="fmToggleHidden()">Hidden</button>
+            <input id="fm-search" placeholder="Search files" style="flex:1; min-width:140px;" oninput="fmSearch()" />
+            <input id="fm-path" placeholder="Relative path (empty = root)" style="flex:2; min-width:180px;" />
+            <button class="sm primary" onclick="loadFiles()">Open</button>
+          </div>
+          <div class="row" style="margin-bottom:10px; gap:6px; flex-wrap:wrap;">
+            <input id="fm-new-name" placeholder="folder or filename.txt" style="flex:1;" />
+            <button class="sm" onclick="fmMkdir()">+ Folder</button>
+            <button class="sm success" onclick="fmNewFile()">+ File</button>
+            <label class="sm" style="cursor:pointer; padding:6px 10px; border:1px solid var(--line); border-radius:6px;">Upload <input type="file" id="fm-upload" multiple hidden onchange="fmUpload(this)" /></label>
+            <button class="sm" onclick="fmZip()">Zip</button>
+          </div>
+          <div id="fm-breadcrumbs" class="row" style="margin-bottom:8px; gap:4px; flex-wrap:wrap;"></div>
+          <div class="table-wrap" style="max-height:320px;overflow:auto;">
+            <table><thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Modified</th><th>Mode</th><th>Actions</th></tr></thead><tbody id="fm-tbody"></tbody></table>
+          </div>
+          <div id="fm-editor-box" class="hidden" style="margin-top:12px;">
+            <div class="row between" style="margin-bottom:6px;">
+              <strong id="fm-editing-path"></strong>
+              <div class="row">
+                <button class="sm primary" onclick="fmSaveFile()">Save File</button>
+                <button class="sm secondary" onclick="document.getElementById('fm-editor-box').classList.add('hidden')">Close</button>
+              </div>
             </div>
+            <div id="monaco-editor" class="hidden" style="height:420px; border:1px solid var(--border); border-radius:8px;"></div>
+            <textarea id="fm-editor" rows="12" class="mono"></textarea>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: CRON JOBS -->
+      <section class="tab-panel hidden" id="tab-cron">
+        <div class="card">
+          <h3>Cron Scheduler (Live Runner)</h3>
+          <form id="form-add-cron" class="form-grid" style="margin-bottom:14px;">
+            <div class="field"><label>Name</label><input id="cron-name" placeholder="Queue Worker" required /></div>
+            <div class="field"><label>Schedule</label><input id="cron-sched" value="*/5 * * * *" required /></div>
+            <div class="field"><label>Command</label><input id="cron-cmd" placeholder="php -v" required /></div>
+            <div><button type="submit" class="primary" style="width:100%;">Add Cron</button></div>
+          </form>
+          <div class="table-wrap">
+            <table><thead><tr><th>Name</th><th>Schedule</th><th>Last Output</th><th>Actions</th></tr></thead><tbody id="cron-tbody"></tbody></table>
           </div>
         </div>
       </section>
@@ -685,6 +690,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       const activeBtn = document.querySelector('#admin-nav button[data-tab="' + tabId + '"]');
       if (activeBtn) document.getElementById('topbar-section-title').textContent = activeBtn.querySelector('.nav-left span').textContent;
       if (tabId === 'files') loadFiles();
+      if (tabId === 'cron') loadAll();
       if (tabId === 'docker') loadContainers();
       if (tabId === 'overview') loadSystemInspect();
       const sb = document.querySelector('.sidebar');
@@ -1075,7 +1081,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       ).join('');
 
       document.getElementById('db-tbody').innerHTML = s.databases.map((d) =>
-        '<tr><td><strong>' + esc(d.name) + '</strong></td><td>' + esc(d.engine) + '</td><td>' + esc(d.username) + '</td><td>' + esc(d.port) + '</td><td class="row"><button class="sm" onclick="viewDbConn(\\'' + esc(d.id) + '\\')">Conn</button><button class="sm danger" onclick="deleteDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
+        '<tr><td><strong>' + esc(d.name) + '</strong></td><td>' + esc(d.engine) + '</td><td>' + esc(d.username) + '</td><td>' + esc(d.port) + '</td><td class="row"><button class="sm" onclick="viewDbConn(\\'' + esc(d.id) + '\\')">Conn</button><button class="sm" onclick="dbRotate(\\'' + esc(d.id) + '\\')">Rotate</button><button class="sm" onclick="dbImport(\\'' + esc(d.id) + '\\')">Import</button><button class="sm" onclick="dbExport(\\'' + esc(d.id) + '\\')">Export</button><button class="sm" onclick="dbPma(\\'' + esc(d.id) + '\\')">phpMyAdmin</button><button class="sm danger" onclick="deleteDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
       ).join('');
       document.getElementById('ftp-tbody').innerHTML = s.ftpAccounts.map((f) =>
         '<tr><td><strong>' + esc(f.username) + '</strong></td><td>' + esc(f.homeDir) + '</td><td>' + esc(f.quotaMb) + ' MB</td><td><span class="pill ok">' + esc(f.status) + '</span></td><td><button class="sm danger" onclick="deleteFtp(\\'' + esc(f.id) + '\\')">Del</button></td></tr>'
@@ -1564,6 +1570,24 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         EDITING_FILE = res.path;
         var ta = document.getElementById('fm-editor');
         ta.value = res.content || '';
+        var monacoBox = document.getElementById('monaco-editor');
+        if (typeof require === 'function') {
+          try {
+            if (!window.__fmMonacoEditor) {
+              require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs' } });
+              require(['vs/editor/editor.main'], function () {
+                window.__fmMonacoEditor = monaco.editor.create(monacoBox, { value: ta.value, language: 'plaintext', theme: 'vs-dark', automaticLayout: true });
+                monacoBox.classList.remove('hidden');
+                ta.classList.add('hidden');
+                window.__fmMonacoEditor.onDidChangeModelContent(function () { FM_DIRTY = true; });
+              });
+            } else {
+              window.__fmMonacoEditor.setValue(ta.value);
+              monacoBox.classList.remove('hidden');
+              ta.classList.add('hidden');
+            }
+          } catch (e) { /* fallback to textarea */ }
+        }
         document.getElementById('fm-editing-path').textContent = '/' + res.path;
         var metaEl = document.getElementById('fm-editor-meta');
         if (metaEl) metaEl.textContent = (res.size ? fmSize(res.size) : 'UTF-8') + ' · UTF-8';
@@ -1606,7 +1630,8 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     async function fmSaveFile() {
       if (!EDITING_FILE) return;
       try {
-        await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: EDITING_FILE, content: document.getElementById('fm-editor').value }) });
+        var editorContent = window.__fmMonacoEditor ? window.__fmMonacoEditor.getValue() : document.getElementById('fm-editor').value;
+        await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: EDITING_FILE, content: editorContent }) });
         FM_DIRTY = false;
         toast('Saved /' + EDITING_FILE, 'ok');
         await loadFiles(CURRENT_DIR);
@@ -1744,6 +1769,16 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     });
     async function runCron(id) { const r = await api('/api/hosting/cron/' + encodeURIComponent(id) + '/run', { method: 'POST' }); toast('Cron finished: ' + r.lastStatus, 'ok'); await loadAll(); }
     async function deleteCron(id) { await api('/api/hosting/cron/' + encodeURIComponent(id), { method: 'DELETE' }); await loadAll(); }
+    function viewDbConn(id) {
+      const db = (STATE.databases || []).find((d) => d.id === id);
+      if (!db) return;
+      openModal('Database Connection', '<pre>' + esc(JSON.stringify({ host: db.host, port: db.port, database: db.name, username: db.username, engine: db.engine }, null, 2)) + '</pre>');
+    }
+    async function deleteDb(id) { if (!confirm('Delete this database?')) return; await api('/api/hosting/databases/' + encodeURIComponent(id), { method: 'DELETE' }); await loadAll(); }
+    async function dbRotate(id) { if (!confirm('Rotate this database password?')) return; try { const r = await api('/api/hosting/databases/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ rotatePassword: true }) }); toast('New password: ' + (r.generatedPassword || '(rotated)')); await loadAll(); } catch (e) { toast(e.message, 'danger'); } }
+    async function dbImport(id) { const sql = prompt('Paste SQL to import:'); if (!sql) return; try { const b64 = btoa(unescape(encodeURIComponent(sql))); await api('/api/hosting/databases/' + encodeURIComponent(id) + '/import', { method: 'POST', body: JSON.stringify({ sqlBase64: b64 }) }); toast('SQL imported', 'ok'); await loadAll(); } catch (e) { toast(e.message, 'danger'); } }
+    async function dbExport(id) { try { const r = await api('/api/hosting/databases/' + encodeURIComponent(id) + '/export'); if (r.sqlBase64) { const blob = new Blob([decodeURIComponent(escape(atob(r.sqlBase64)))], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = r.filename || 'db.sql'; a.click(); } else { toast('Export unavailable', 'warn'); } } catch (e) { toast(e.message, 'danger'); } }
+    async function dbPma(id) { try { const r = await api('/api/hosting/databases/' + encodeURIComponent(id) + '/phpmyadmin'); window.open(r.url, '_blank'); } catch (e) { toast(e.message, 'danger'); } }
 
     document.getElementById('form-add-fw').addEventListener('submit', async (e) => {
       e.preventDefault();

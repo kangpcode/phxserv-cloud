@@ -279,6 +279,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
   <title>${escapeHtml(state.panelSettings.panelName)} — Cloud Admin</title>
   <link rel="icon" href="${CLOUD_FAVICON}" />
   <style>${SHARED_STYLES}</style>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs/loader.js"></script>
 </head>
 <body>
   <div class="layout">
@@ -298,7 +299,8 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         <button data-tab="services">Runtimes, Logs & Config <span class="pill info" id="nav-svc-count">0</span></button>
         <button data-tab="databases">Databases & FTP <span class="pill" id="nav-db-count">0</span></button>
         <button data-tab="docker">Docker & Web Terminal</button>
-        <button data-tab="files">Files & Cron Runner</button>
+        <button data-tab="files">File Manager</button>
+        <button data-tab="cron">Cron Jobs</button>
         <button data-tab="security">Firewall & Real Backups</button>
         <button data-tab="billing">WHMCS Billing & Clients <span class="pill warn" id="nav-inv-count">0</span></button>
         <button data-tab="plugins">Plugin Store (aaPanel) <span class="pill pro" id="nav-plg-count">0</span></button>
@@ -507,50 +509,51 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         </div>
       </section>
 
-      <!-- TAB: FILES & CRON -->
+      <!-- TAB: FILE MANAGER -->
       <section class="tab-panel hidden" id="tab-files">
-        <div class="grid grid-2">
-          <div class="card">
-            <h3>Scoped File Manager</h3>
-            <div class="row" style="margin-bottom:10px;">
-              <input id="fm-path" placeholder="Relative path (empty = root)" style="flex:1;" />
-              <button class="sm primary" onclick="loadFiles()">Open</button>
-              <button class="sm" onclick="fmUp()">Up</button>
-            </div>
-            <div class="row" style="margin-bottom:10px;">
-              <input id="fm-new-name" placeholder="folder or filename.txt" style="flex:1;" />
-              <button class="sm" onclick="fmMkdir()">+ Folder</button>
-              <button class="sm success" onclick="fmNewFile()">+ File</button>
-            </div>
-            <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:6px;">
-              <button class="sm" onclick="fmInfo()">Info</button>
-              <button class="sm" onclick="fmZip()">Zip</button>
-              <button class="sm" onclick="fmUnzip()">Unzip</button>
-              <button class="sm" onclick="fmMove()">Move</button>
-            </div>
-            <div class="table-wrap" style="max-height:280px;overflow:auto;">
-              <table><thead><tr><th>Name</th><th>Kind</th><th>Size</th><th></th></tr></thead><tbody id="fm-tbody"></tbody></table>
-            </div>
-            <div id="fm-editor-box" class="hidden" style="margin-top:12px;">
-              <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-                <strong id="fm-editing-path"></strong>
-                <button class="sm primary" onclick="fmSaveFile()">Save File</button>
-              </div>
-              <textarea id="fm-editor" rows="8"></textarea>
-            </div>
+        <div class="card">
+          <h3>Scoped File Manager</h3>
+          <div class="row" style="margin-bottom:10px;">
+            <input id="fm-path" placeholder="Relative path (empty = root)" style="flex:1;" />
+            <button class="sm primary" onclick="loadFiles()">Open</button>
+            <button class="sm" onclick="fmUp()">Up</button>
           </div>
-
-          <div class="card">
-            <h3>Cron Scheduler (Live Runner)</h3>
-            <form id="form-add-cron" class="form-grid" style="margin-bottom:14px;">
-              <div class="field"><label>Name</label><input id="cron-name" placeholder="Queue Worker" required /></div>
-              <div class="field"><label>Schedule</label><input id="cron-sched" value="*/5 * * * *" required /></div>
-              <div class="field"><label>Command</label><input id="cron-cmd" placeholder="php -v" required /></div>
-              <div><button type="submit" class="primary">Add Cron</button></div>
-            </form>
-            <div class="table-wrap">
-              <table><thead><tr><th>Name</th><th>Schedule</th><th>Last Output</th><th>Actions</th></tr></thead><tbody id="cron-tbody"></tbody></table>
+          <div class="row" style="margin-bottom:10px;">
+            <input id="fm-new-name" placeholder="folder or filename.txt" style="flex:1;" />
+            <button class="sm" onclick="fmMkdir()">+ Folder</button>
+            <button class="sm success" onclick="fmNewFile()">+ File</button>
+          </div>
+          <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:6px;">
+            <button class="sm" onclick="fmInfo()">Info</button>
+            <button class="sm" onclick="fmZip()">Zip</button>
+            <button class="sm" onclick="fmUnzip()">Unzip</button>
+            <button class="sm" onclick="fmMove()">Move</button>
+          </div>
+          <div class="table-wrap" style="max-height:280px;overflow:auto;">
+            <table><thead><tr><th>Name</th><th>Kind</th><th>Size</th><th></th></tr></thead><tbody id="fm-tbody"></tbody></table>
+          </div>
+          <div id="fm-editor-box" class="hidden" style="margin-top:12px;">
+            <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+              <strong id="fm-editing-path"></strong>
+              <button class="sm primary" onclick="fmSaveFile()">Save File</button>
             </div>
+            <textarea id="fm-editor" rows="8"></textarea>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: CRON JOBS -->
+      <section class="tab-panel hidden" id="tab-cron">
+        <div class="card">
+          <h3>Cron Scheduler (Live Runner)</h3>
+          <form id="form-add-cron" class="form-grid" style="margin-bottom:14px;">
+            <div class="field"><label>Name</label><input id="cron-name" placeholder="Queue Worker" required /></div>
+            <div class="field"><label>Schedule</label><input id="cron-sched" value="*/5 * * * *" required /></div>
+            <div class="field"><label>Command</label><input id="cron-cmd" placeholder="php -v" required /></div>
+            <div><button type="submit" class="primary">Add Cron</button></div>
+          </form>
+          <div class="table-wrap">
+            <table><thead><tr><th>Name</th><th>Schedule</th><th>Last Output</th><th>Actions</th></tr></thead><tbody id="cron-tbody"></tbody></table>
           </div>
         </div>
       </section>
@@ -758,6 +761,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       document.querySelectorAll('#admin-nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabId));
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + tabId));
       if (tabId === 'files') loadFiles();
+      if (tabId === 'cron') loadAll();
       if (tabId === 'docker') loadContainers();
       if (tabId === 'overview') loadSystemInspect();
     }
@@ -1365,6 +1369,7 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
   <title>${escapeHtml(state.panelSettings.panelName)} — Client Area</title>
   <link rel="icon" href="${CLOUD_FAVICON}" />
   <style>${SHARED_STYLES}</style>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs/loader.js"></script>
 </head>
 <body>
   <div class="layout">
