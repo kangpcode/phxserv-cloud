@@ -31,7 +31,8 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         <nav class="nav" id="admin-nav">
           <button class="active" data-tab="overview"><span class="nav-left"><span>Overview &amp; Monitor</span></span><span class="pill ok" id="nav-lic-badge">...</span></button>
           <button data-tab="sites"><span class="nav-left"><span>Websites, App &amp; SSL</span></span><span class="pill info" id="nav-sites-count">0</span></button>
-          <button data-tab="dns"><span class="nav-left"><span>DNS Zones &amp; Email</span></span><span class="pill" id="nav-dns-count">0</span></button>
+          <button data-tab="dns"><span class="nav-left"><span>DNS Zones</span></span><span class="pill" id="nav-dns-count">0</span></button>
+          <button data-tab="mail"><span class="nav-left"><span>Email Mailboxes</span></span><span class="pill" id="nav-mail-count">0</span></button>
           <button data-tab="services"><span class="nav-left"><span>Runtimes, Logs &amp; Config</span></span><span class="pill info" id="nav-svc-count">0</span></button>
           <button data-tab="databases"><span class="nav-left"><span>Databases</span></span><span class="pill" id="nav-db-count">0</span></button>
           <button data-tab="ftp"><span class="nav-left"><span>FTP Accounts</span></span><span class="pill" id="nav-ftp-count">0</span></button>
@@ -216,21 +217,25 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
             </div>
           </div>
 
-          <div class="card">
-            <h3>Email / SMTP Accounts</h3>
-            <form id="form-add-mail" class="form-grid" style="margin-bottom:12px;">
-              <div class="field"><label>Email Address</label><input id="mail-addr" placeholder="info@example.com" required /></div>
-              <div class="field"><label>Password</label><input id="mail-pass" type="password" value="mail12345" required /></div>
-              <div class="field"><label>Quota MB</label><input id="mail-quota" type="number" value="1024" /></div>
-              <div class="field ${isBusiness ? '' : 'hidden'}"><label>Tenant</label><select id="mail-tenant"></select></div>
-              <div><button type="submit" class="primary" style="width:100%;">Create Mailbox</button></div>
-            </form>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Address</th><th>Domain</th><th>Quota</th><th>Status</th><th></th></tr></thead>
-                <tbody id="mail-tbody"></tbody>
-              </table>
-            </div>
+        </div>
+      </section>
+
+      <!-- TAB: MAIL -->
+      <section class="tab-panel hidden" id="tab-mail">
+        <div class="card">
+          <h3>Email / SMTP Accounts</h3>
+          <form id="form-add-mail" class="form-grid" style="margin-bottom:12px;">
+            <div class="field"><label>Email Address</label><input id="mail-addr" placeholder="info@example.com" required /></div>
+            <div class="field"><label>Password</label><input id="mail-pass" type="password" value="mail12345" required /></div>
+            <div class="field"><label>Quota MB</label><input id="mail-quota" type="number" value="1024" /></div>
+            <div class="field ${isBusiness ? '' : 'hidden'}"><label>Tenant</label><select id="mail-tenant"></select></div>
+            <div><button type="submit" class="primary" style="width:100%;">Create Mailbox</button></div>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Address</th><th>Domain</th><th>Quota</th><th>Status</th><th></th></tr></thead>
+              <tbody id="mail-tbody"></tbody>
+            </table>
           </div>
         </div>
       </section>
