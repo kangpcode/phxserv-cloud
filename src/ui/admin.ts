@@ -357,7 +357,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
             <div><button type="submit" class="primary" style="width:100%;">Add Cron</button></div>
           </form>
           <div class="table-wrap">
-            <table><thead><tr><th>Name</th><th>Schedule</th><th>Last Output</th><th>Actions</th></tr></thead><tbody id="cron-tbody"></tbody></table>
+            <table><thead><tr><th>Name</th><th>Schedule</th><th>Status</th><th>Last Output</th><th>Actions</th></tr></thead><tbody id="cron-tbody"></tbody></table>
           </div>
         </div>
       </section>
@@ -1087,7 +1087,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         '<tr><td><strong>' + esc(f.username) + '</strong></td><td>' + esc(f.homeDir) + '</td><td>' + esc(f.quotaMb) + ' MB</td><td><span class="pill ok">' + esc(f.status) + '</span></td><td><button class="sm danger" onclick="deleteFtp(\\'' + esc(f.id) + '\\')">Del</button></td></tr>'
       ).join('');
       document.getElementById('cron-tbody').innerHTML = s.cronJobs.map((c) =>
-        '<tr><td><strong>' + esc(c.name) + '</strong><div class="muted"><code>' + esc(c.command) + '</code></div></td><td><code>' + esc(c.schedule) + '</code></td><td>' + esc(c.lastOutput || 'Never run') + '</td><td class="row"><button class="sm success" onclick="runCron(\\'' + esc(c.id) + '\\')">Run</button><button class="sm danger" onclick="deleteCron(\\'' + esc(c.id) + '\\')">Del</button></td></tr>'
+        '<tr><td><strong>' + esc(c.name) + '</strong><div class="muted"><code>' + esc(c.command) + '</code></div></td><td><code>' + esc(c.schedule) + '</code></td><td>' + (c.enabled ? '<span class="pill ok">enabled</span>' : '<span class="pill warn">disabled</span>') + '</td><td>' + esc(c.lastOutput || 'Never run') + '</td><td class="row"><button class="sm success" onclick="runCron(\\'' + esc(c.id) + '\\')">Run</button><button class="sm" onclick="editCron(\\'' + esc(c.id) + '\\')">Edit</button><button class="sm" onclick="toggleCron(\\'' + esc(c.id) + '\\', ' + (c.enabled ? 'false' : 'true') + ')">' + (c.enabled ? 'Disable' : 'Enable') + '</button><button class="sm danger" onclick="deleteCron(\\'' + esc(c.id) + '\\')">Del</button></td></tr>'
       ).join('');
       document.getElementById('fw-tbody').innerHTML = s.firewallRules.map((r) =>
         '<tr><td>' + esc(r.port) + '</td><td>' + esc(r.protocol) + '</td><td><span class="pill ' + (r.action === 'allow' ? 'ok' : 'danger') + '">' + esc(r.action) + '</span></td><td>' + esc(r.source) + '</td><td><button class="sm danger" onclick="deleteFw(\\'' + esc(r.id) + '\\')">Del</button></td></tr>'
