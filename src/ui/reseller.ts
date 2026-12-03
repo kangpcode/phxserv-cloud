@@ -29,6 +29,7 @@ export function renderResellerDashboardPage(username: string, state: CloudState)
         <nav class="nav" id="reseller-nav">
           <button class="active" data-tab="overview"><span class="nav-left"><span>Overview &amp; Quotas</span></span></button>
           <button data-tab="clients"><span class="nav-left"><span>Clients &amp; Websites</span></span><span class="pill info" id="rs-client-count">0</span></button>
+          <button data-tab="resources"><span class="nav-left"><span>Client Resources</span></span></button>
           <button data-tab="billing"><span class="nav-left"><span>Orders, Invoices &amp; Commission</span></span><span class="pill warn" id="rs-inv-count">0</span></button>
           <button data-tab="branding"><span class="nav-left"><span>White-Label Branding</span></span></button>
         </nav>
@@ -123,6 +124,79 @@ export function renderResellerDashboardPage(username: string, state: CloudState)
         </div>
       </section>
 
+      <section class="tab-panel hidden" id="tab-resources">
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-header">
+            <h3>Client Resources (Files, Databases, Cron)</h3>
+            <div class="row">
+              <label class="muted">Client</label>
+              <select id="rs-res-tenant" style="width:220px;"></select>
+              <button class="sm primary" onclick="rsResLoad()">Load</button>
+            </div>
+          </div>
+          <div class="subtabs" id="rs-res-subtabs">
+            <button class="active" onclick="rsResSub('files', this)">Files</button>
+            <button onclick="rsResSub('databases', this)">Databases</button>
+            <button onclick="rsResSub('cron', this)">Cron Jobs</button>
+          </div>
+        </div>
+
+        <div id="rsres-files">
+          <div class="card">
+            <h3>File Manager</h3>
+            <div class="row" style="margin-bottom:10px;">
+              <input id="rsfm-path" placeholder="Relative path (empty = root)" style="flex:1;" />
+              <button class="sm primary" onclick="rsFmLoad()">Open</button>
+              <button class="sm" onclick="rsFmUp()">Up</button>
+            </div>
+            <div class="row" style="margin-bottom:10px;">
+              <input id="rsfm-new-name" placeholder="folder or filename.txt" style="flex:1;" />
+              <button class="sm" onclick="rsFmMkdir()">+ Folder</button>
+              <button class="sm success" onclick="rsFmNewFile()">+ File</button>
+            </div>
+            <div class="table-wrap" style="max-height:280px;overflow:auto;">
+              <table><thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Actions</th></tr></thead><tbody id="rsfm-tbody"></tbody></table>
+            </div>
+            <div id="rsfm-editor-box" class="hidden" style="margin-top:12px;">
+              <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+                <strong id="rsfm-editing-path"></strong>
+                <button class="sm primary" onclick="rsFmSave()">Save</button>
+              </div>
+              <textarea id="rsfm-editor" rows="8"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div id="rsres-databases" class="hidden">
+          <div class="card" style="margin-bottom:14px;">
+            <h3>Create Database</h3>
+            <form id="rsres-db-form" class="form-grid" style="margin-bottom:10px;">
+              <div class="field"><label>Engine</label><select id="rsres-db-engine"><option value="mysql">MySQL</option><option value="postgresql">PostgreSQL</option><option value="redis">Redis</option></select></div>
+              <div class="field"><label>DB Name</label><input id="rsres-db-name" placeholder="shop_db" required /></div>
+              <div><button type="submit" class="primary">Create DB</button></div>
+            </form>
+          </div>
+          <div class="card">
+            <table><thead><tr><th>Name</th><th>Engine</th><th>User</th><th>Port</th><th></th></tr></thead><tbody id="rsres-db-tbody"></tbody></table>
+          </div>
+        </div>
+
+        <div id="rsres-cron" class="hidden">
+          <div class="card" style="margin-bottom:14px;">
+            <h3>Cron Jobs</h3>
+            <form id="rsres-cron-form" class="form-grid" style="margin-bottom:12px;">
+              <div class="field"><label>Name</label><input id="rsres-cron-name" placeholder="Queue Worker" required /></div>
+              <div class="field"><label>Schedule</label><input id="rsres-cron-sched" value="*/5 * * * *" required /></div>
+              <div class="field"><label>Command</label><input id="rsres-cron-cmd" placeholder="php -v" required /></div>
+              <div><button type="submit" class="primary">Add Cron</button></div>
+            </form>
+          </div>
+          <div class="card">
+            <table><thead><tr><th>Name</th><th>Schedule</th><th>Status</th><th>Last Output</th><th>Actions</th></tr></thead><tbody id="rsres-cron-tbody"></tbody></table>
+          </div>
+        </div>
+      </section>
+
       <section class="tab-panel hidden" id="tab-billing">
         <div class="grid grid-4" id="rs-billing-kpis" style="margin-bottom:14px;"></div>
         <div class="grid grid-2">
@@ -165,6 +239,16 @@ export function renderResellerDashboardPage(username: string, state: CloudState)
         </div>
       </section>
     </main>
+  <div class="modal-backdrop" id="modal-backdrop" style="display:none;" onclick="if(event.target===this)closeModal()">
+    <div class="modal">
+      <div class="row between" style="margin-bottom:10px;">
+        <h3 id="modal-title" style="margin:0;"></h3>
+        <button class="sm" onclick="closeModal()">Close</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
   </div>
 
   <script>
@@ -371,7 +455,183 @@ export function renderResellerDashboardPage(username: string, state: CloudState)
       } catch (err) { toast(err.message, 'danger'); }
     });
 
-    loadReseller().catch(function (e) { toast(e.message, 'danger'); });
+    let RS_RES_TENANT = '';
+    let RSFM_DIR = '';
+    let RSFM_EDITING = '';
+
+    function rsResSub(name, btn) {
+      document.querySelectorAll('#rs-res-subtabs button').forEach(function (b) { b.classList.toggle('active', b === btn); });
+      document.getElementById('rsres-files').classList.toggle('hidden', name !== 'files');
+      document.getElementById('rsres-databases').classList.toggle('hidden', name !== 'databases');
+      document.getElementById('rsres-cron').classList.toggle('hidden', name !== 'cron');
+    }
+
+    function rsResTenantQ() {
+      var sel = document.getElementById('rs-res-tenant');
+      var v = sel ? sel.value : '';
+      RS_RES_TENANT = v;
+      return v ? ('?tenantId=' + encodeURIComponent(v)) : '';
+    }
+
+    function rsResPopulateTenants() {
+      var sel = document.getElementById('rs-res-tenant');
+      if (!sel) return;
+      var clients = (RS_STATE && RS_STATE.tenants) || [];
+      if (sel.options.length === 0) {
+        sel.innerHTML = clients.map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>'; }).join('');
+      }
+      if (!RS_RES_TENANT && clients.length) { RS_RES_TENANT = clients[0].id; sel.value = RS_RES_TENANT; }
+    }
+
+    async function rsResLoad() {
+      rsResPopulateTenants();
+      RS_RES_TENANT = document.getElementById('rs-res-tenant').value;
+      await rsFmLoad('');
+      await rsResLoadDbs();
+      await rsResLoadCron();
+    }
+
+    async function rsFmLoad(relPath) {
+      if (typeof relPath === 'string') { RSFM_DIR = relPath; var inp = document.getElementById('rsfm-path'); if (inp) inp.value = relPath; }
+      else { RSFM_DIR = document.getElementById('rsfm-path').value.trim(); }
+      try {
+        var res = await api('/api/hosting/files?path=' + encodeURIComponent(RSFM_DIR) + (RS_RES_TENANT ? '&tenantId=' + encodeURIComponent(RS_RES_TENANT) : ''));
+        if (res.kind === 'file') {
+          RSFM_EDITING = res.path;
+          document.getElementById('rsfm-editing-path').textContent = res.path;
+          document.getElementById('rsfm-editor').value = res.content || '';
+          document.getElementById('rsfm-editor-box').classList.remove('hidden');
+          return;
+        }
+        document.getElementById('rsfm-tbody').innerHTML = (res.entries || []).map(function (ent) {
+          var next = RSFM_DIR ? (RSFM_DIR.replace(/\/$/, '') + '/' + ent.name) : ent.name;
+          var actions = (ent.kind === 'file' ? '<button class="sm" onclick="rsFmEdit(\'' + esc(next) + '\')">Edit</button> ' : '') +
+            '<button class="sm" onclick="rsFmRename(\'' + esc(next) + '\')">Rename</button> ' +
+            '<button class="sm danger" onclick="rsFmDelete(\'' + esc(next) + '\')">Del</button>';
+          return '<tr><td><a href="#" onclick="rsFmLoad(\'' + esc(next) + '\');return false;">' + (ent.kind === 'dir' ? '[DIR] ' : '') + esc(ent.name) + '</a></td><td>' + esc(ent.kind) + '</td><td>' + esc(ent.size) + ' B</td><td>' + actions + '</td></tr>';
+        }).join('');
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    function rsFmUp() { var parts = RSFM_DIR.split('/').filter(Boolean); parts.pop(); rsFmLoad(parts.join('/')); }
+    async function rsFmMkdir() { var n = document.getElementById('rsfm-new-name').value.trim(); if (!n) return; await api('/api/hosting/files/write' + rsResTenantQ(), { method: 'POST', body: JSON.stringify({ path: RSFM_DIR ? (RSFM_DIR + '/' + n) : n, mkdir: true }) }); rsFmLoad(RSFM_DIR); }
+    async function rsFmNewFile() { var n = document.getElementById('rsfm-new-name').value.trim(); if (!n) return; await api('/api/hosting/files/write' + rsResTenantQ(), { method: 'POST', body: JSON.stringify({ path: RSFM_DIR ? (RSFM_DIR + '/' + n) : n, content: '' }) }); rsFmLoad(RSFM_DIR); }
+    async function rsFmEdit(path) {
+      try {
+        var res = await api('/api/hosting/files?path=' + encodeURIComponent(path) + (RS_RES_TENANT ? '&tenantId=' + encodeURIComponent(RS_RES_TENANT) : ''));
+        if (res.kind !== 'file') { await rsFmLoad(path); return; }
+        RSFM_EDITING = res.path;
+        document.getElementById('rsfm-editing-path').textContent = '/' + res.path;
+        document.getElementById('rsfm-editor').value = res.content || '';
+        document.getElementById('rsfm-editor-box').classList.remove('hidden');
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    async function rsFmRename(rel) {
+      var to = prompt('New relative path:', rel);
+      if (!to || to === rel) return;
+      try { await api('/api/hosting/files/rename' + rsResTenantQ(), { method: 'POST', body: JSON.stringify({ from: rel, to: to.trim() }) }); toast('Renamed', 'ok'); await rsFmLoad(RSFM_DIR); }
+      catch (err) { toast(err.message, 'danger'); }
+    }
+    async function rsFmDelete(rel) {
+      try { await api('/api/hosting/files?path=' + encodeURIComponent(rel) + (RS_RES_TENANT ? '&tenantId=' + encodeURIComponent(RS_RES_TENANT) : ''), { method: 'DELETE' }); rsFmLoad(RSFM_DIR); }
+      catch (err) { toast(err.message, 'danger'); }
+    }
+    async function rsFmSave() {
+      if (!RSFM_EDITING) return;
+      await api('/api/hosting/files/write' + rsResTenantQ(), { method: 'POST', body: JSON.stringify({ path: RSFM_EDITING, content: document.getElementById('rsfm-editor').value }) });
+      toast('Saved ' + RSFM_EDITING);
+    }
+
+    async function rsResLoadDbs() {
+      try {
+        var dbs = await api('/api/hosting/databases');
+        var filtered = dbs.filter(function (d) { return !RS_RES_TENANT || d.tenantId === RS_RES_TENANT; });
+        document.getElementById('rsres-db-tbody').innerHTML = filtered.map(function (d) {
+          return '<tr><td>' + esc(d.name) + '</td><td>' + esc(d.engine) + '</td><td>' + esc(d.username || '-') + '</td><td>' + esc(d.port) + '</td><td class="row">' +
+            '<button class="sm" onclick="rsDbConn(\'' + esc(d.id) + '\')">Conn</button> ' +
+            '<button class="sm" onclick="rsDbQuery(\'' + esc(d.id) + '\')">Query</button> ' +
+            '<button class="sm danger" onclick="rsDbDel(\'' + esc(d.id) + '\')">Del</button></td></tr>';
+        }).join('') || '<tr><td colspan="5"><div class="empty-state">No databases for this client.</div></td></tr>';
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    document.getElementById('rsres-db-form').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      try {
+        await api('/api/hosting/databases', { method: 'POST', body: JSON.stringify({ engine: document.getElementById('rsres-db-engine').value, name: document.getElementById('rsres-db-name').value, tenantId: RS_RES_TENANT }) });
+        toast('DB created', 'ok');
+        await rsResLoadDbs();
+      } catch (err) { toast(err.message, 'danger'); }
+    });
+    function rsDbConn(id) {
+      // find in last fetched not stored; fetch via state? We'll query databases again quickly
+      api('/api/hosting/databases').then(function (dbs) {
+        var db = dbs.find(function (x) { return x.id === id; });
+        if (!db) return;
+        openModal('Database Connection', '<pre>' + esc(JSON.stringify({ host: db.host, port: db.port, database: db.name, username: db.username, engine: db.engine }, null, 2)) + '</pre>');
+      }).catch(function (e) { toast(e.message, 'danger'); });
+    }
+    async function rsDbQuery(id) {
+      var sql = prompt('SQL to execute:');
+      if (!sql) return;
+      try {
+        var r = await api('/api/hosting/databases/' + encodeURIComponent(id) + '/query', { method: 'POST', body: JSON.stringify({ sql: sql }) });
+        openModal('Query Result', '<pre>' + esc(r.output || r.stderr || 'OK') + '</pre>');
+      } catch (e) { toast(e.message, 'danger'); }
+    }
+    async function rsDbDel(id) {
+      try { await api('/api/hosting/databases/' + encodeURIComponent(id), { method: 'DELETE' }); toast('Deleted', 'ok'); await rsResLoadDbs(); }
+      catch (e) { toast(e.message, 'danger'); }
+    }
+
+    async function rsResLoadCron() {
+      try {
+        var jobs = await api('/api/hosting/cron');
+        var filtered = jobs.filter(function (c) { return !RS_RES_TENANT || c.tenantId === RS_RES_TENANT; });
+        document.getElementById('rsres-cron-tbody').innerHTML = filtered.map(function (c) {
+          return '<tr><td><strong>' + esc(c.name) + '</strong><div class="muted"><code>' + esc(c.command) + '</code></div></td><td><code>' + esc(c.schedule) + '</code></td>' +
+            '<td>' + (c.enabled ? '<span class="pill ok">enabled</span>' : '<span class="pill warn">disabled</span>') + '</td>' +
+            '<td>' + esc(c.lastOutput || 'Never run') + '</td>' +
+            '<td class="row"><button class="sm success" onclick="rsCronRun(\'' + esc(c.id) + '\')">Run</button>' +
+            '<button class="sm" onclick="rsCronEdit(\'' + esc(c.id) + '\')">Edit</button>' +
+            '<button class="sm" onclick="rsCronToggle(\'' + esc(c.id) + '\', ' + (c.enabled ? 'false' : 'true') + ')">' + (c.enabled ? 'Disable' : 'Enable') + '</button>' +
+            '<button class="sm danger" onclick="rsCronDel(\'' + esc(c.id) + '\')">Del</button></td></tr>';
+        }).join('') || '<tr><td colspan="5"><div class="empty-state">No cron jobs for this client.</div></td></tr>';
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    document.getElementById('rsres-cron-form').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      try {
+        await api('/api/hosting/cron', { method: 'POST', body: JSON.stringify({ name: document.getElementById('rsres-cron-name').value, schedule: document.getElementById('rsres-cron-sched').value, command: document.getElementById('rsres-cron-cmd').value, tenantId: RS_RES_TENANT }) });
+        toast('Cron created', 'ok');
+        await rsResLoadCron();
+      } catch (err) { toast(err.message, 'danger'); }
+    });
+    async function rsCronRun(id) { try { var r = await api('/api/hosting/cron/' + encodeURIComponent(id) + '/run', { method: 'POST' }); toast('Cron finished: ' + r.lastStatus); await rsResLoadCron(); } catch (e) { toast(e.message, 'danger'); } }
+    async function rsCronEdit(id) {
+      var jobs = await api('/api/hosting/cron');
+      var job = jobs.find(function (c) { return c.id === id; });
+      if (!job) return;
+      var name = prompt('Cron name:', job.name); if (name === null) return;
+      var schedule = prompt('Schedule:', job.schedule); if (schedule === null) return;
+      var command = prompt('Command:', job.command); if (command === null) return;
+      try { await api('/api/hosting/cron/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ name: name.trim(), schedule: schedule.trim(), command: command.trim() }) }); toast('Cron updated', 'ok'); await rsResLoadCron(); }
+      catch (e) { toast(e.message, 'danger'); }
+    }
+    async function rsCronToggle(id, enabled) {
+      try { await api('/api/hosting/cron/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ enabled: Boolean(enabled) }) }); toast(enabled ? 'Cron enabled' : 'Cron disabled'); await rsResLoadCron(); }
+      catch (e) { toast(e.message, 'danger'); }
+    }
+    async function rsCronDel(id) { try { await api('/api/hosting/cron/' + encodeURIComponent(id), { method: 'DELETE' }); toast('Deleted', 'ok'); await rsResLoadCron(); } catch (e) { toast(e.message, 'danger'); } }
+
+    document.getElementById('rs-res-tenant').addEventListener('change', function () { RS_RES_TENANT = this.value; });
+
+    var __origLoadReseller = loadReseller;
+    loadReseller = async function () {
+      await __origLoadReseller();
+      rsResPopulateTenants();
+    };
+
+
+        loadReseller().catch(function (e) { toast(e.message, 'danger'); });
   </script>
 </body>
 </html>`
