@@ -360,6 +360,91 @@ export const hostingModule: CloudModule = {
       return json({ ok: true })
     }
 
+    // Change DB username / rotate password
+    if (dbMatch && ctx.request.method === 'PATCH') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(dbMatch[1])
+      const item = ctx.state.databases.find((d) => d.id === id)
+      if (!item) return json({ message: 'Database not found' }, 404)
+      if (!canAccessTenant(ctx, item.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const body = await readBody<{ username?: string; rotatePassword?: boolean }>(ctx.request)
+      if (body.username?.trim()) item.username = body.username.trim().replace(/[^a-zA-Z0-9_]/g, '_')
+      let generatedPassword: string | undefined
+      if (body.rotatePassword) {
+        generatedPassword = randomId('dbp_', 10)
+        item.passwordMasked = '••••••••••••'
+      }
+      item.status = 'active'
+      ctx.audit('db.update', item.name)
+      await ctx.save()
+      return json({ ...item, generatedPassword })
+    }
+
+    const runDb = (command: string, timeoutMs = 20000) =>
+      executeWorkspaceCommand(ctx.state.panelSettings.execMode, ctx.workspaceRoot, command, timeoutMs, '')
+
+    // Import SQL (base64) into the database
+    const dbImportMatch = ctx.pathname.match(/^\/api\/hosting\/databases\/([^/]+)\/import$/)
+    if (dbImportMatch && ctx.request.method === 'POST') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(dbImportMatch[1])
+      const item = ctx.state.databases.find((d) => d.id === id)
+      if (!item) return json({ message: 'Database not found' }, 404)
+      if (!canAccessTenant(ctx, item.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const body = await readBody<{ sqlBase64?: string }>(ctx.request)
+      if (!body.sqlBase64) return json({ message: 'sqlBase64 required' }, 400)
+      const sql = Buffer.from(body.sqlBase64, 'base64').toString('utf8')
+      const tmpRel = `.import-${item.id}.sql`
+      writeFileSync(join(ctx.workspaceRoot, tmpRel), sql, 'utf8')
+      const bin = item.engine === 'postgresql' ? 'psql' : 'mysql'
+      const res = await runDb(`${bin} -h ${item.host} -P ${item.port} -u ${item.username} ${item.name} < ${tmpRel}`)
+      rmSync(join(ctx.workspaceRoot, tmpRel), { force: true })
+      ctx.audit('db.import', item.name)
+      await ctx.save()
+      return json({ ok: res.ok, mode: res.mode, stderr: res.stderr })
+    }
+
+    // Export database (mysqldump / pg_dump) as base64
+    const dbExportMatch = ctx.pathname.match(/^\/api\/hosting\/databases\/([^/]+)\/export$/)
+    if (dbExportMatch && ctx.request.method === 'GET') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(dbExportMatch[1])
+      const item = ctx.state.databases.find((d) => d.id === id)
+      if (!item) return json({ message: 'Database not found' }, 404)
+      if (!canAccessTenant(ctx, item.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const bin = item.engine === 'postgresql' ? 'pg_dump' : 'mysqldump'
+      const tmpRel = `.export-${item.id}.sql`
+      const res = await runDb(`${bin} -h ${item.host} -P ${item.port} -u ${item.username} ${item.name} > ${tmpRel}`, 30000)
+      if (!res.ok) {
+        rmSync(join(ctx.workspaceRoot, tmpRel), { force: true })
+        return json({ message: res.stderr || 'Export failed' }, 400)
+      }
+      const out = readFileSync(join(ctx.workspaceRoot, tmpRel)).toString('base64')
+      rmSync(join(ctx.workspaceRoot, tmpRel), { force: true })
+      ctx.audit('db.export', item.name)
+      await ctx.save()
+      return json({ ok: true, filename: `${item.name}.sql`, sqlBase64: out, mode: res.mode })
+    }
+
+    // phpMyAdmin / pgAdmin link
+    const dbPmaMatch = ctx.pathname.match(/^\/api\/hosting\/databases\/([^/]+)\/phpmyadmin$/)
+    if (dbPmaMatch && ctx.request.method === 'GET') {
+      const err = requireAuth(ctx)
+      if (err) return err
+      const id = decodeURIComponent(dbPmaMatch[1])
+      const item = ctx.state.databases.find((d) => d.id === id)
+      if (!item) return json({ message: 'Database not found' }, 404)
+      if (!canAccessTenant(ctx, item.tenantId)) return json({ message: 'Forbidden' }, 403)
+      const url =
+        item.engine === 'postgresql'
+          ? `http://${item.host}:${item.port}/pgadmin`
+          : `http://${item.host}:${item.port}/phpmyadmin`
+      return json({ ok: true, url, engine: item.engine })
+    }
+
     // FTP ACCOUNTS
     if (ctx.pathname === '/api/hosting/ftp' && ctx.request.method === 'GET') {
       const err = requireAuth(ctx)
