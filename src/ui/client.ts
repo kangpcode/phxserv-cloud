@@ -1152,6 +1152,10 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       } catch (err) { toast(err.message); }
     });
     async function deleteDb(id) { await api('/api/hosting/databases/' + encodeURIComponent(id), { method: 'DELETE' }); await loadAll(); }
+    async function dbRotate(id) { if (!confirm('Rotate this database password?')) return; try { const r = await api('/api/hosting/databases/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ rotatePassword: true }) }); toast('New password: ' + (r.generatedPassword || '(rotated)')); await loadAll(); } catch (e) { toast(e.message); } }
+    async function dbImport(id) { const sql = prompt('Paste SQL to import:'); if (!sql) return; try { const b64 = btoa(unescape(encodeURIComponent(sql))); await api('/api/hosting/databases/' + encodeURIComponent(id) + '/import', { method: 'POST', body: JSON.stringify({ sqlBase64: b64 }) }); toast('SQL imported'); } catch (e) { toast(e.message); } }
+    async function dbExport(id) { try { const r = await api('/api/hosting/databases/' + encodeURIComponent(id) + '/export'); if (r.sqlBase64) { const blob = new Blob([decodeURIComponent(escape(atob(r.sqlBase64)))], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = r.filename || 'db.sql'; a.click(); } else { toast('Export unavailable'); } } catch (e) { toast(e.message); } }
+    async function dbPma(id) { try { const r = await api('/api/hosting/databases/' + encodeURIComponent(id) + '/phpmyadmin'); window.open(r.url, '_blank'); } catch (e) { toast(e.message); } }
     document.getElementById('form-add-ftp').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
