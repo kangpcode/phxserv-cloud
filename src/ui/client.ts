@@ -1460,7 +1460,7 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
               <div class="field"><label>DB Name</label><input id="cdb-name" placeholder="shop_db" required /></div>
               <div><button type="submit" class="primary">Create DB</button></div>
             </form>
-            <table><thead><tr><th>Name</th><th>Engine</th><th>Port</th><th></th></tr></thead><tbody id="cdb-tbody"></tbody></table>
+            <table><thead><tr><th>Name</th><th>Engine</th><th>User</th><th>Port</th><th></th></tr></thead><tbody id="cdb-tbody"></tbody></table>
           </div>
         </div>
       </section>
@@ -1542,7 +1542,7 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
         '<tr><td>' + esc(m.address) + '</td><td>' + esc(m.quotaMb) + ' MB</td><td><button class="sm danger" onclick="cDelMail(\\'' + esc(m.id) + '\\')">Del</button></td></tr>'
       ).join('');
       document.getElementById('cdb-tbody').innerHTML = CSTATE.databases.map((d) =>
-        '<tr><td>' + esc(d.name) + '</td><td>' + esc(d.engine) + '</td><td>' + esc(d.port) + '</td><td class="row"><button class="sm" onclick="cDbRotate(\\'' + esc(d.id) + '\\')">Rotate</button> <button class="sm" onclick="cDbImport(\\'' + esc(d.id) + '\\')">Import</button> <button class="sm" onclick="cDbExport(\\'' + esc(d.id) + '\\')">Export</button> <button class="sm" onclick="cDbPma(\\'' + esc(d.id) + '\\')">phpMyAdmin</button> <button class="sm danger" onclick="cDelDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
+        '<tr><td>' + esc(d.name) + '</td><td>' + esc(d.engine) + '</td><td>' + esc(d.username || '-') + '</td><td>' + esc(d.port) + '</td><td class="row"><button class="sm" onclick="cDbConn(\\'' + esc(d.id) + '\\')">Conn</button> <button class="sm" onclick="cDbQuery(\\'' + esc(d.id) + '\\')">Query</button> <button class="sm" onclick="cDbRotate(\\'' + esc(d.id) + '\\')">Rotate</button> <button class="sm" onclick="cDbImport(\\'' + esc(d.id) + '\\')">Import</button> <button class="sm" onclick="cDbExport(\\'' + esc(d.id) + '\\')">Export</button> <button class="sm" onclick="cDbPma(\\'' + esc(d.id) + '\\')">phpMyAdmin</button> <button class="sm danger" onclick="cDelDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
       ).join('');
       document.getElementById('cftp-tbody').innerHTML = CSTATE.ftpAccounts.map((f) =>
         '<tr><td>' + esc(f.username) + '</td><td>' + esc(f.homeDir) + '</td><td><button class="sm danger" onclick="cDelFtp(\\'' + esc(f.id) + '\\')">Del</button></td></tr>'

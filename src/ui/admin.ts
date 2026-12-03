@@ -1561,6 +1561,11 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         await fmEdit(fmJoin(CURRENT_DIR, n));
       } catch (err) { toast(err.message, 'danger'); }
     }
+    function fmLanguageForPath(path) {
+      var ext = String(path || '').split('.').pop().toLowerCase();
+      var map = { js:'javascript', mjs:'javascript', cjs:'javascript', ts:'typescript', jsx:'javascript', tsx:'typescript', json:'json', html:'html', htm:'html', css:'css', scss:'scss', less:'less', md:'markdown', php:'php', py:'python', sh:'shell', bash:'shell', yml:'yaml', yaml:'yaml', xml:'xml', sql:'sql', ini:'ini', conf:'ini', toml:'ini', go:'go', rs:'rust', java:'java', c:'c', cpp:'cpp', h:'cpp', cs:'csharp', rb:'ruby' };
+      return map[ext] || 'plaintext';
+    }
     async function fmEdit(path) {
       try {
         var res = await api('/api/hosting/files?path=' + encodeURIComponent(path));
@@ -1571,18 +1576,20 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         var ta = document.getElementById('fm-editor');
         ta.value = res.content || '';
         var monacoBox = document.getElementById('monaco-editor');
+        var lang = fmLanguageForPath(res.path);
         if (typeof require === 'function') {
           try {
             if (!window.__fmMonacoEditor) {
               require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs' } });
               require(['vs/editor/editor.main'], function () {
-                window.__fmMonacoEditor = monaco.editor.create(monacoBox, { value: ta.value, language: 'plaintext', theme: 'vs-dark', automaticLayout: true });
+                window.__fmMonacoEditor = monaco.editor.create(monacoBox, { value: ta.value, language: lang, theme: 'vs-dark', automaticLayout: true });
                 monacoBox.classList.remove('hidden');
                 ta.classList.add('hidden');
                 window.__fmMonacoEditor.onDidChangeModelContent(function () { FM_DIRTY = true; });
               });
             } else {
               window.__fmMonacoEditor.setValue(ta.value);
+              try { monaco.editor.setModelLanguage(window.__fmMonacoEditor.getModel(), lang); } catch (e) {}
               monacoBox.classList.remove('hidden');
               ta.classList.add('hidden');
             }
