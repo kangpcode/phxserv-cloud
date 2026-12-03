@@ -1246,7 +1246,26 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     async function deleteDnsZone(id) { await api('/api/dns/zones/' + encodeURIComponent(id), { method: 'DELETE' }); await loadAll(); }
     async function viewBindZone(id) {
       const res = await fetch('/api/dns/zones/' + encodeURIComponent(id) + '/bind');
-      openModal('BIND RFC-1035 Zone File', '<pre>' + esc(await res.text()) + '</pre>');
+      const text = await res.text();
+      openModal('BIND RFC-1035 Zone File', '<div id="bind-monaco" style="height:360px;border:1px solid var(--border);border-radius:8px;"></div>');
+      const box = document.getElementById('bind-monaco');
+      if (typeof require === 'function' && box) {
+        try {
+          if (!window.__bindMonacoEditor) {
+            require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs' } });
+            require(['vs/editor/editor.main'], function () {
+              window.__bindMonacoEditor = monaco.editor.create(box, { value: text, language: 'plaintext', theme: 'vs-dark', automaticLayout: true, readOnly: true });
+            });
+          } else {
+            window.__bindMonacoEditor.setValue(text);
+            window.__bindMonacoEditor.updateOptions({ readOnly: true });
+          }
+        } catch (e) {
+          box.innerHTML = '<pre>' + esc(text) + '</pre>';
+        }
+      } else if (box) {
+        box.innerHTML = '<pre>' + esc(text) + '</pre>';
+      }
     }
     function openDnsRecordsModal(id) {
       const z = (STATE.dnsZones || []).find((x) => x.id === id);
