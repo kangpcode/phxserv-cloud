@@ -1,7 +1,11 @@
 import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { hashPassword, randomId } from '../core/auth'
-import { executeWorkspaceCommand, generateSslCertificateArtifacts } from '../core/executor'
+import {
+  computeDirectorySizeMb,
+  executeWorkspaceCommand,
+  generateSslCertificateArtifacts
+} from '../core/executor'
 import {
   canAccessTenant,
   json,
@@ -427,6 +431,16 @@ export const hostingModule: CloudModule = {
         scopeRoot = join(ctx.workspaceRoot, 'sites', resolvedTenant)
       }
 
+      const scopeCwdRel = relative(ctx.workspaceRoot, scopeRoot) || '.'
+      const runInScope = (command: string, timeoutMs = 20000) =>
+        executeWorkspaceCommand(
+          ctx.state.panelSettings.execMode,
+          ctx.workspaceRoot,
+          command,
+          timeoutMs,
+          scopeCwdRel
+        )
+
       if (ctx.pathname === '/api/hosting/files/download' && ctx.request.method === 'GET') {
         const rel = ctx.url.searchParams.get('path') || ''
         if (!rel.trim()) return json({ message: 'File path required' }, 400)
@@ -607,14 +621,93 @@ export const hostingModule: CloudModule = {
 
       if (ctx.pathname === '/api/hosting/files/zip' && ctx.request.method === 'POST') {
         const body = await readBody<{ path?: string; name?: string }>(ctx.request)
+        const rel = (body.path || '').replace(/^\/+/, '')
+        const archiveName = (body.name || 'archive.zip').replace(/[^a-zA-Z0-9._-]/g, '') || 'archive.zip'
         try {
-          const target = resolveSafeSubpath(scopeRoot, body.path || '')
-          const archiveName = (body.name || 'archive.zip').replace(/[^a-zA-Z0-9._-]/g, '')
-          const dest = resolveSafeSubpath(scopeRoot, (body.path ? body.path + '/' : '') + archiveName)
+          const target = resolveSafeSubpath(scopeRoot, rel)
+          const archiveRel = (rel ? rel.replace(/\/+$/, '') + '/' : '') + archiveName
+          const res = await runInScope(`zip -qr ${JSON.stringify(archiveRel)} ${JSON.stringify(rel || '.')}`)
+          if (!res.ok) return json({ message: res.stderr || 'Zip failed' }, 400)
+          ctx.audit('files.zip', `${rel} -> ${archiveRel}`)
           await ctx.save()
-          return json({ ok: true, path: dest })
+          return json({ ok: true, path: archiveRel, mode: res.mode })
         } catch (e: any) {
-          return json({ message: e?.message || 'Zip not implemented' }, 400)
+          return json({ message: e?.message || 'Zip failed' }, 400)
+        }
+      }
+
+      if (ctx.pathname === '/api/hosting/files/unzip' && ctx.request.method === 'POST') {
+        const body = await readBody<{ path?: string; dest?: string }>(ctx.request)
+        if (!body.path?.trim()) return json({ message: 'Archive path required' }, 400)
+        try {
+          const archiveRel = body.path.replace(/^\/+/, '')
+          resolveSafeSubpath(scopeRoot, archiveRel)
+          const destRel = (body.dest || '').replace(/^\/+/, '')
+          if (destRel) resolveSafeSubpath(scopeRoot, destRel)
+          const res = await runInScope(
+            `unzip -o ${JSON.stringify(archiveRel)}${destRel ? ` -d ${JSON.stringify(destRel)}` : ''}`
+          )
+          if (!res.ok) return json({ message: res.stderr || 'Unzip failed' }, 400)
+          ctx.audit('files.unzip', archiveRel)
+          await ctx.save()
+          return json({ ok: true, path: archiveRel, dest: destRel, mode: res.mode })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Unzip failed' }, 400)
+        }
+      }
+
+      if (ctx.pathname === '/api/hosting/files/info' && ctx.request.method === 'GET') {
+        const rel = ctx.url.searchParams.get('path') || ''
+        try {
+          const target = resolveSafeSubpath(scopeRoot, rel)
+          const st = statSync(target)
+          const isDir = st.isDirectory()
+          let fileCount = 0
+          let dirCount = 0
+          if (isDir) {
+            const walk = (p: string, depth: number) => {
+              if (depth > 12) return
+              let items: any[] = []
+              try { items = readdirSync(p, { withFileTypes: true }) } catch { return }
+              for (const ent of items) {
+                if (ent.isDirectory()) { dirCount++; walk(join(p, ent.name), depth + 1) }
+                else fileCount++
+              }
+            }
+            walk(target, 0)
+          } else {
+            fileCount = 1
+          }
+          return json({
+            path: rel,
+            kind: isDir ? 'dir' : 'file',
+            sizeBytes: st.size,
+            sizeMb: isDir ? computeDirectorySizeMb(target) : Math.round((st.size / 1024 / 1024) * 100) / 100,
+            mode: (st.mode & 0o777).toString(8).padStart(3, '0'),
+            fileCount,
+            dirCount,
+            updatedAt: st.mtime.toISOString()
+          })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Info failed' }, 400)
+        }
+      }
+
+      if (ctx.pathname === '/api/hosting/files/move' && ctx.request.method === 'POST') {
+        const body = await readBody<{ from?: string; to?: string }>(ctx.request)
+        if (!body.from?.trim() || !body.to?.trim()) {
+          return json({ message: 'from and to paths required' }, 400)
+        }
+        try {
+          const srcPath = resolveSafeSubpath(scopeRoot, body.from)
+          const dstPath = resolveSafeSubpath(scopeRoot, body.to)
+          mkdirSync(dirname(dstPath), { recursive: true })
+          renameSync(srcPath, dstPath)
+          ctx.audit('files.move', `${body.from} -> ${body.to}`)
+          await ctx.save()
+          return json({ ok: true, from: body.from, to: body.to })
+        } catch (e: any) {
+          return json({ message: e?.message || 'Move failed' }, 400)
         }
       }
 
