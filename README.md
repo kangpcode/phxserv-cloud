@@ -2,7 +2,7 @@
 
 Monolith Modular Cloud Hosting Panel combining **cPanel + WHMCS + PhoeniXServ + aaPanel**, integrated with the PhoeniXServ Portal (`https://portal-phxserv.vercel.app`, fallback `https://api-phxserv.pcode.my.id`).
 
-> **Versioning**: phxserv-cloud is versioned independently from the desktop app. Current cloud version: **1.1.3** (desktop app is a separate line, currently 2.3.6).
+> **Versioning**: phxserv-cloud is versioned independently from the desktop app. Current cloud version: **1.2.0** (desktop app is a separate line, currently 2.3.6).
 >
 > **Standalone Private Repository**: `phxserv-cloud` lives in its own independent Git repository and is excluded from the main `phoenixserv` desktop repository.
 
