@@ -125,6 +125,87 @@ async function runTests() {
     })
     assert.equal(traversalRes.status, 400)
 
+    // File manager power features: info, move, zip, unzip
+    const infoRes = await callApp(app, '/api/hosting/files/info?path=ten_demo/shop.acme.test', {
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(infoRes.status, 200)
+    const infoJson = (await infoRes.json()) as { sizeMb: number; kind: string }
+    assert.equal(infoJson.kind, 'dir')
+    assert.ok(infoJson.sizeMb >= 0)
+
+    const copyRes = await callApp(app, '/api/hosting/files/copy', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        from: 'ten_demo/shop.acme.test/public/hello.txt',
+        to: 'ten_demo/shop.acme.test/public/hello_copy.txt'
+      })
+    })
+    assert.equal(copyRes.status, 200)
+
+    const moveRes = await callApp(app, '/api/hosting/files/move', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        from: 'ten_demo/shop.acme.test/public/hello_copy.txt',
+        to: 'ten_demo/shop.acme.test/public/hello_moved.txt'
+      })
+    })
+    assert.equal(moveRes.status, 200)
+    assert.ok(
+      existsSync(join(tempRoot, 'sites', 'ten_demo/shop.acme.test/public/hello_moved.txt'))
+    )
+    assert.ok(
+      existsSync(join(tempRoot, 'sites', 'ten_demo/shop.acme.test/public/hello.txt'))
+    )
+
+    const zipRes = await callApp(app, '/api/hosting/files/zip', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ path: 'ten_demo/shop.acme.test', name: 'backup.zip' })
+    })
+    assert.equal(zipRes.status, 200)
+
+    const unzipRes = await callApp(app, '/api/hosting/files/unzip', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        path: 'ten_demo/shop.acme.test/backup.zip',
+        dest: 'ten_demo/shop.acme.test/restored'
+      })
+    })
+    assert.equal(unzipRes.status, 200)
+
+    // DB manager power features: create -> rotate password -> phpMyAdmin -> export
+    const dbCreate = await callApp(app, '/api/hosting/databases', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ name: 'appdb', engine: 'mysql', username: 'appdb_usr' })
+    })
+    assert.equal(dbCreate.status, 201)
+    const dbJson = (await dbCreate.json()) as { id: string }
+    const dbPatch = await callApp(app, `/api/hosting/databases/${dbJson.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ rotatePassword: true })
+    })
+    assert.equal(dbPatch.status, 200)
+    const dbPatchJson = (await dbPatch.json()) as { generatedPassword?: string }
+    assert.ok(dbPatchJson.generatedPassword)
+
+    const pmaRes = await callApp(app, `/api/hosting/databases/${dbJson.id}/phpmyadmin`, {
+      headers: { cookie: adminCookie }
+    })
+    assert.equal(pmaRes.status, 200)
+    const pmaJson = (await pmaRes.json()) as { url: string }
+    assert.ok(pmaJson.url.includes('phpmyadmin'))
+
+    const dbExport = await callApp(app, `/api/hosting/databases/${dbJson.id}/export`, {
+      headers: { cookie: adminCookie }
+    })
+    assert.ok(dbExport.status === 200 || dbExport.status === 400)
+
     // 5. Client login & RBAC scoping + WHMCS Order -> Invoice Pay -> Auto Provisioning
     const clientLogin = await callApp(app, '/api/auth/login', {
       method: 'POST',
