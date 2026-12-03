@@ -500,6 +500,33 @@ export async function syncPluginsFromPortal(state: CloudState) {
       }
     }
   }
+
+  // Sync portal announcement/news into the cloud panel (single source of truth = Portal)
+  try {
+    const annRes = await portalFetch(state, '/api/cloud/announcement')
+    const ann = annRes?.data?.data
+    if (ann && ann.id && !state.announcements.some((a) => a.id === ann.id)) {
+      const lvl = ann.level === 'warn' ? 'warn' : ann.level === 'maintenance' ? 'maintenance' : 'info'
+      state.announcements.unshift({
+        id: String(ann.id),
+        title: String(ann.title || 'Pengumuman'),
+        level: lvl,
+        body: String(ann.body || ''),
+        published: ann.published !== false,
+        createdAt: String(ann.publishedAt || new Date().toISOString())
+      })
+      state.announcements = state.announcements.slice(0, 50)
+    } else if (ann && ann.id) {
+      const existing = state.announcements.find((a) => a.id === ann.id)
+      if (existing) {
+        existing.title = String(ann.title || existing.title)
+        existing.body = String(ann.body || existing.body)
+        existing.published = ann.published !== false
+      }
+    }
+  } catch {
+    // announcement sync is best-effort
+  }
   return { ...res, added, updated, autoUpdated }
 }
 
