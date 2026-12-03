@@ -1,7 +1,7 @@
 {
   "name": "phxserv-cloud",
   "private": true,
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "PhoeniXServ Cloud — Modular Monolith Hosting Panel (cPanel + WHMCS + PhoeniXServ + aaPanel architecture)",
   "type": "module",
   "scripts": {

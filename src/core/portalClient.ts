@@ -194,7 +194,7 @@ async function fetchDirectUpstreamForApp(
     if (ghRepos[app]) {
       const res = await fetch(`https://api.github.com/repos/${ghRepos[app]}/releases/latest`, {
         signal: controller.signal,
-        headers: { 'user-agent': 'PhoeniXServ-Cloud/1.1.2' }
+        headers: { 'user-agent': 'PhoeniXServ-Cloud/1.1.3' }
       })
       if (!res.ok) return []
       const rel = (await res.json()) as {

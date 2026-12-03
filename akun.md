@@ -1,6 +1,6 @@
 # Daftar Akun & Panduan Autentikasi `phxserv-cloud`
 
-Dokumen ini merangkum akun bawaan, mekanisme login, pembuatan akun client/tenant, serta konfigurasi keamanan pada **PhoeniXServ Cloud (`phxserv-cloud` v1.1.2)**.
+Dokumen ini merangkum akun bawaan, mekanisme login, pembuatan akun client/tenant, serta konfigurasi keamanan pada **PhoeniXServ Cloud (`phxserv-cloud` v1.1.3)**.
 
 ---
 
