@@ -762,12 +762,23 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
           '<td>' + (site.sslEnabled ? '<span class="pill ok">HTTPS</span>' : '<span class="pill warn">HTTP</span>') + '</td>' +
           '<td><span class="pill ' + (site.status === 'active' ? 'ok' : 'danger') + '">' + esc(site.status) + '</span></td>' +
           '<td class="row">' +
+            '<button class="sm" onclick="openSiteFiles(\\'' + esc(site.id) + '\\')">Files</button>' +
             '<button class="sm" onclick="openVhostEditor(\\'' + esc(site.id) + '\\')">Vhost Edit</button>' +
             '<button class="sm primary" onclick="openDeployAppModal(\\'' + esc(site.id) + '\\', \\'' + esc(site.domain) + '\\')">1-Click App</button>' +
             '<button class="sm" onclick="issueSsl(\\'' + esc(site.id) + '\\')">SSL</button>' +
             '<button class="sm danger" onclick="deleteSite(\\'' + esc(site.id) + '\\', \\'' + esc(site.domain) + '\\')">Del</button>' +
           '</td></tr>';
       }).join('');
+    }
+
+    function openSiteFiles(id) {
+      const site = (STATE.sites || []).find((s) => s.id === id);
+      if (!site) return;
+      switchTab('files');
+      const input = document.getElementById('fm-path');
+      const path = site.docRoot || '';
+      if (input) input.value = path;
+      loadFiles(path);
     }
 
     function renderServicesTable() {
