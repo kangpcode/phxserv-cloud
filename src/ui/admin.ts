@@ -1191,12 +1191,32 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       const data = await api('/api/hosting/sites/' + encodeURIComponent(id) + '/vhost');
       openModal('Vhost Editor — ' + data.domain,
         '<p class="muted">File: <code>' + esc(data.vhostPath) + '</code></p>' +
-        '<textarea id="vhost-edit-ta" rows="12" class="mono">' + esc(data.content) + '</textarea>' +
+        '<div id="vhost-monaco" style="height:360px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;"></div>' +
+        '<textarea id="vhost-edit-ta" rows="12" class="mono hidden">' + esc(data.content) + '</textarea>' +
         '<div class="row" style="margin-top:10px;justify-content:flex-end;"><button class="primary" onclick="saveVhostConfig(\\'' + esc(id) + '\\')">Save Vhost</button></div>'
       );
+      const ta = document.getElementById('vhost-edit-ta');
+      const box = document.getElementById('vhost-monaco');
+      const lang = fmLanguageForPath(data.vhostPath);
+      if (typeof require === 'function' && box) {
+        try {
+          if (!window.__vhostMonacoEditor) {
+            require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs' } });
+            require(['vs/editor/editor.main'], function () {
+              window.__vhostMonacoEditor = monaco.editor.create(box, { value: ta.value, language: lang, theme: 'vs-dark', automaticLayout: true });
+            });
+          } else {
+            window.__vhostMonacoEditor.setValue(ta.value);
+            try { monaco.editor.setModelLanguage(window.__vhostMonacoEditor.getModel(), lang); } catch (e) {}
+          }
+        } catch (e) { if (ta) ta.classList.remove('hidden'); }
+      } else if (ta) {
+        ta.classList.remove('hidden');
+      }
     }
     async function saveVhostConfig(id) {
-      await api('/api/hosting/sites/' + encodeURIComponent(id) + '/vhost', { method: 'PUT', body: JSON.stringify({ content: document.getElementById('vhost-edit-ta').value }) });
+      const content = window.__vhostMonacoEditor ? window.__vhostMonacoEditor.getValue() : document.getElementById('vhost-edit-ta').value;
+      await api('/api/hosting/sites/' + encodeURIComponent(id) + '/vhost', { method: 'PUT', body: JSON.stringify({ content: content }) });
       closeModal();
       toast('VirtualHost saved', 'ok');
     }
