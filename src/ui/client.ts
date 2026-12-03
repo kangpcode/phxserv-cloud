@@ -522,6 +522,12 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
               <button class="sm" onclick="fmMkdir()">+ Folder</button>
               <button class="sm success" onclick="fmNewFile()">+ File</button>
             </div>
+            <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:6px;">
+              <button class="sm" onclick="fmInfo()">Info</button>
+              <button class="sm" onclick="fmZip()">Zip</button>
+              <button class="sm" onclick="fmUnzip()">Unzip</button>
+              <button class="sm" onclick="fmMove()">Move</button>
+            </div>
             <div class="table-wrap" style="max-height:280px;overflow:auto;">
               <table><thead><tr><th>Name</th><th>Kind</th><th>Size</th><th></th></tr></thead><tbody id="fm-tbody"></tbody></table>
             </div>
@@ -915,7 +921,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       }).join('');
 
       document.getElementById('db-tbody').innerHTML = s.databases.map((d) =>
-        '<tr><td><strong>' + esc(d.name) + '</strong></td><td>' + esc(d.engine) + '</td><td>' + esc(d.username) + '</td><td>' + esc(d.port) + '</td><td><button class="sm danger" onclick="deleteDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
+        '<tr><td><strong>' + esc(d.name) + '</strong></td><td>' + esc(d.engine) + '</td><td>' + esc(d.username) + '</td><td>' + esc(d.port) + '</td><td class="row"><button class="sm" onclick="dbRotate(\\'' + esc(d.id) + '\\')">Rotate</button> <button class="sm" onclick="dbImport(\\'' + esc(d.id) + '\\')">Import</button> <button class="sm" onclick="dbExport(\\'' + esc(d.id) + '\\')">Export</button> <button class="sm" onclick="dbPma(\\'' + esc(d.id) + '\\')">phpMyAdmin</button> <button class="sm danger" onclick="deleteDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
       ).join('');
       document.getElementById('ftp-tbody').innerHTML = s.ftpAccounts.map((f) =>
         '<tr><td><strong>' + esc(f.username) + '</strong></td><td>' + esc(f.homeDir) + '</td><td>' + esc(f.quotaMb) + ' MB</td><td><span class="pill ok">' + esc(f.status) + '</span></td><td><button class="sm danger" onclick="deleteFtp(\\'' + esc(f.id) + '\\')">Del</button></td></tr>'
@@ -1178,6 +1184,10 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     async function fmNewFile() { const n = document.getElementById('fm-new-name').value.trim(); if (!n) return; await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: CURRENT_DIR ? (CURRENT_DIR + '/' + n) : n, content: '' }) }); loadFiles(CURRENT_DIR); }
     async function fmSaveFile() { if (!EDITING_FILE) return; await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: EDITING_FILE, content: document.getElementById('fm-editor').value }) }); toast('Saved ' + EDITING_FILE); }
     async function fmDelete(rel) { await api('/api/hosting/files?path=' + encodeURIComponent(rel), { method: 'DELETE' }); loadFiles(CURRENT_DIR); }
+    async function fmInfo() { try { const r = await api('/api/hosting/files/info?path=' + encodeURIComponent(CURRENT_DIR)); toast('Info: ' + r.kind + ' · ' + r.sizeMb + ' MB · ' + r.fileCount + ' files / ' + r.dirCount + ' dirs · mode ' + r.mode); } catch (e) { toast(e.message); } }
+    async function fmZip() { const name = prompt('Archive name (e.g. backup.zip):', 'archive.zip'); if (!name) return; try { await api('/api/hosting/files/zip', { method: 'POST', body: JSON.stringify({ path: CURRENT_DIR, name }) }); toast('Zipped ' + (CURRENT_DIR || 'root')); loadFiles(CURRENT_DIR); } catch (e) { toast(e.message); } }
+    async function fmUnzip() { const arc = prompt('Archive path to extract (relative):', ''); if (!arc) return; const dest = prompt('Extract into (relative, empty = same dir):', '') || ''; try { await api('/api/hosting/files/unzip', { method: 'POST', body: JSON.stringify({ path: arc, dest }) }); toast('Extracted ' + arc); loadFiles(CURRENT_DIR); } catch (e) { toast(e.message); } }
+    async function fmMove() { const to = prompt('Move current path to (relative):', ''); if (!to) return; try { await api('/api/hosting/files/move', { method: 'POST', body: JSON.stringify({ from: CURRENT_DIR, to }) }); toast('Moved to ' + to); loadFiles(to); } catch (e) { toast(e.message); } }
 
     document.getElementById('form-add-cron').addEventListener('submit', async (e) => {
       e.preventDefault();
