@@ -1198,6 +1198,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       const ta = document.getElementById('vhost-edit-ta');
       const box = document.getElementById('vhost-monaco');
       const lang = fmLanguageForPath(data.vhostPath);
+      if (window.__vhostMonacoEditor) { try { window.__vhostMonacoEditor.dispose(); } catch (e) {} window.__vhostMonacoEditor = null; }
       if (typeof require === 'function' && box) {
         try {
           if (!window.__vhostMonacoEditor) {
@@ -1249,6 +1250,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       const text = await res.text();
       openModal('BIND RFC-1035 Zone File', '<div id="bind-monaco" style="height:360px;border:1px solid var(--border);border-radius:8px;"></div>');
       const box = document.getElementById('bind-monaco');
+      if (window.__bindMonacoEditor) { try { window.__bindMonacoEditor.dispose(); } catch (e) {} window.__bindMonacoEditor = null; }
       if (typeof require === 'function' && box) {
         try {
           if (!window.__bindMonacoEditor) {
@@ -1327,6 +1329,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       const ta = document.getElementById('svc-cfg-ta');
       const box = document.getElementById('svc-monaco');
       const lang = fmLanguageForPath(r.path);
+      if (window.__svcMonacoEditor) { try { window.__svcMonacoEditor.dispose(); } catch (e) {} window.__svcMonacoEditor = null; }
       if (typeof require === 'function' && box) {
         try {
           if (!window.__svcMonacoEditor) {
