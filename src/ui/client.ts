@@ -1528,7 +1528,7 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
 
       document.getElementById('cord-plan').innerHTML = CSTATE.plans.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name) + ' ($' + esc(p.priceMonthly) + '/mo)</option>').join('');
       document.getElementById('csites-tbody').innerHTML = CSTATE.sites.map((s) =>
-        '<tr><td><strong>' + esc(s.domain) + '</strong></td><td>' + esc(s.webServer) + '</td><td>' + (s.sslEnabled ? '<span class="pill ok">SSL</span>' : '<span class="pill warn">No SSL</span>') + '</td><td>' + esc(s.status) + '</td><td><button class="sm" onclick="cDeployWordpress(\\'' + esc(s.id) + '\\')">Deploy WP</button> <button class="sm" onclick="cIssueSsl(\\'' + esc(s.id) + '\\')">SSL</button> <button class="sm danger" onclick="cDelSite(\\'' + esc(s.id) + '\\')">Del</button></td></tr>'
+        '<tr><td><strong>' + esc(s.domain) + '</strong></td><td>' + esc(s.webServer) + '</td><td>' + (s.sslEnabled ? '<span class="pill ok">SSL</span>' : '<span class="pill warn">No SSL</span>') + '</td><td>' + esc(s.status) + '</td><td><button class="sm" onclick="cOpenSiteFiles(\\'' + esc(s.id) + '\\')">Files</button> <button class="sm" onclick="cDeployWordpress(\\'' + esc(s.id) + '\\')">Deploy WP</button> <button class="sm" onclick="cIssueSsl(\\'' + esc(s.id) + '\\')">SSL</button> <button class="sm danger" onclick="cDelSite(\\'' + esc(s.id) + '\\')">Del</button></td></tr>'
       ).join('');
       document.getElementById('cdns-tbody').innerHTML = (CSTATE.dnsZones || []).map((z) =>
         '<tr><td>' + esc(z.domain) + '</td><td>' + esc(z.records.length) + '</td><td><button class="sm danger" onclick="cDelDns(\\'' + esc(z.id) + '\\')">Del</button></td></tr>'
@@ -1561,6 +1561,16 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
     async function cIssueSsl(id) { await capi('/api/hosting/sites/' + encodeURIComponent(id) + '/ssl', { method: 'POST', body: JSON.stringify({}) }); await loadClientAll(); }
     async function cDeployWordpress(id) { await capi('/api/hosting/sites/' + encodeURIComponent(id) + '/deploy-app', { method: 'POST', body: JSON.stringify({ template: 'wordpress' }) }); ctoast('WordPress starter deployed'); await loadClientAll(); }
     async function cDelSite(id) { await capi('/api/hosting/sites/' + encodeURIComponent(id), { method: 'DELETE' }); await loadClientAll(); }
+    function cOpenSiteFiles(id) {
+      const site = (CSTATE.sites || []).find((s) => s.id === id);
+      if (!site) return;
+      const btn = document.querySelector('#client-nav button[data-tab="files"]');
+      if (btn) btn.click();
+      const path = site.docRoot || '';
+      const input = document.getElementById('fm-path');
+      if (input) input.value = path;
+      loadFiles(path);
+    }
 
     document.getElementById('cform-dns').addEventListener('submit', async (e) => {
       e.preventDefault();
