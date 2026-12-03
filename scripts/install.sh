@@ -8,7 +8,8 @@
 #   CLOUD_REPO=https://github.com/kangpcode/phxserv-cloud.git CLOUD_BRANCH=main \
 #   CLOUD_DIR=/opt/phxserv-cloud PORT=8888 bash scripts/install.sh
 #
-# The installer is idempotent: running it again updates the existing install.
+# The installer is idempotent: running it again updates the existing install
+# while preserving the existing .env (credentials are NOT regenerated).
 set -euo pipefail
 
 CLOUD_REPO="${CLOUD_REPO:-https://github.com/kangpcode/phxserv-cloud.git}"
@@ -25,6 +26,8 @@ err() { printf '\033[1;31m[phxserv-cloud]\033[0m %s\n' "$*" >&2; }
 need_cmd() {
   command -v "$1" >/dev/null 2>&1 || { err "Missing required command: $1"; exit 1; }
 }
+
+rand_hex() { (openssl rand -hex 16 2>/dev/null || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n'); }
 
 install_node() {
   if command -v node >/dev/null 2>&1; then
@@ -72,27 +75,36 @@ fetch_source() {
 
 build_app() {
   cd "${CLOUD_DIR}"
-  log "Installing npm dependencies..."
-  npm install --omit=dev || npm install
+  log "Installing npm dependencies (incl. dev for build)..."
+  npm install --no-audit --no-fund
   log "Building TypeScript -> dist/..."
   npm run build
 }
 
 write_env() {
-  if [ ! -f "${CLOUD_DIR}/.env" ]; then
-    log "Writing default .env (edit before production use)..."
-    cat > "${CLOUD_DIR}/.env" <<EOF
+  if [ -f "${CLOUD_DIR}/.env" ]; then
+    log "Existing .env found — keeping current credentials."
+    return
+  fi
+  local admin_pass session_secret
+  admin_pass="$(rand_hex)"
+  session_secret="$(rand_hex)"
+  log "Writing new .env with generated credentials..."
+  cat > "${CLOUD_DIR}/.env" <<EOF
 PORT=${PORT}
 HOST=${HOST}
 CLOUD_ADMIN_USER=rootadmin
-CLOUD_ADMIN_PASS=phxcloud123
-CLOUD_SESSION_SECRET=change-me-in-production
+CLOUD_ADMIN_PASS=${admin_pass}
+CLOUD_SESSION_SECRET=${session_secret}
 CLOUD_EXEC_MODE=dry-run
+CLOUD_WORKSPACE_ROOT=${CLOUD_DIR}/workspace
+CLOUD_DATA_FILE=${CLOUD_DIR}/.data/state.json
 PHOENIXSERV_API_URL=https://portal-phxserv.vercel.app
 PHOENIXSERV_API_KEY=
 CLOUD_LICENSE_KEY=
 EOF
-  fi
+  mkdir -p "${CLOUD_DIR}/workspace" "${CLOUD_DIR}/.data"
+  log "Admin credentials: rootadmin / ${admin_pass}"
 }
 
 install_service() {
@@ -126,13 +138,13 @@ EOF
 main() {
   log "Installing PhoeniXServ Cloud ${CLOUD_VERSION:-latest} -> ${CLOUD_DIR}"
   need_cmd curl
-  need_cmd npm
   install_node
+  need_cmd npm
   fetch_source
   build_app
   write_env
   install_service
-  log "Done. Panel: http://127.0.0.1:${PORT}  (admin: rootadmin / phxcloud123)"
+  log "Done. Panel: http://127.0.0.1:${PORT}"
   log "Update later with: curl -fsSL ${CLOUD_REPO%.git}/raw/${CLOUD_BRANCH}/scripts/update.sh | bash"
 }
 
