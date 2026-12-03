@@ -1284,10 +1284,29 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     }
     async function editSvcConfig(id) {
       const r = await api('/api/services/' + encodeURIComponent(id) + '/config');
-      openModal('Config Editor — ' + r.app, '<p class="muted">' + esc(r.path) + '</p><textarea id="svc-cfg-ta" rows="12" class="mono">' + esc(r.content) + '</textarea><div class="row" style="margin-top:8px;justify-content:flex-end;"><button class="primary" onclick="saveSvcCfg(\\'' + esc(id) + '\\')">Save Config</button></div>');
+      openModal('Config Editor — ' + r.app, '<p class="muted">' + esc(r.path) + '</p><div id="svc-monaco" style="height:360px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;"></div><textarea id="svc-cfg-ta" rows="12" class="mono hidden">' + esc(r.content) + '</textarea><div class="row" style="margin-top:8px;justify-content:flex-end;"><button class="primary" onclick="saveSvcCfg(\\'' + esc(id) + '\\')">Save Config</button></div>');
+      const ta = document.getElementById('svc-cfg-ta');
+      const box = document.getElementById('svc-monaco');
+      const lang = fmLanguageForPath(r.path);
+      if (typeof require === 'function' && box) {
+        try {
+          if (!window.__svcMonacoEditor) {
+            require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs' } });
+            require(['vs/editor/editor.main'], function () {
+              window.__svcMonacoEditor = monaco.editor.create(box, { value: ta.value, language: lang, theme: 'vs-dark', automaticLayout: true });
+            });
+          } else {
+            window.__svcMonacoEditor.setValue(ta.value);
+            try { monaco.editor.setModelLanguage(window.__svcMonacoEditor.getModel(), lang); } catch (e) {}
+          }
+        } catch (e) { if (ta) ta.classList.remove('hidden'); }
+      } else if (ta) {
+        ta.classList.remove('hidden');
+      }
     }
     async function saveSvcCfg(id) {
-      await api('/api/services/' + encodeURIComponent(id) + '/config', { method: 'PUT', body: JSON.stringify({ content: document.getElementById('svc-cfg-ta').value }) });
+      const content = window.__svcMonacoEditor ? window.__svcMonacoEditor.getValue() : document.getElementById('svc-cfg-ta').value;
+      await api('/api/services/' + encodeURIComponent(id) + '/config', { method: 'PUT', body: JSON.stringify({ content: content }) });
       closeModal();
       toast('Service config saved', 'ok');
     }

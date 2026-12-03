@@ -1387,6 +1387,7 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
         <button data-tab="sites">My Websites & SSL</button>
         <button data-tab="dns">DNS & Email Mailboxes</button>
         <button data-tab="databases">Databases</button>
+        <button data-tab="cron">Cron Jobs</button>
         <button data-tab="ftp">FTP Accounts</button>
         <button data-tab="billing">Orders, Invoices & Tickets</button>
       </nav>
@@ -1465,6 +1466,19 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
         </div>
       </section>
 
+      <section class="c-tab hidden" id="ctab-cron">
+        <div class="card">
+          <h3>Cron Jobs</h3>
+          <form id="cform-cron" class="form-grid" style="margin-bottom:12px;">
+            <div class="field"><label>Name</label><input id="ccron-name" placeholder="Queue Worker" required /></div>
+            <div class="field"><label>Schedule</label><input id="ccron-sched" value="*/5 * * * *" required /></div>
+            <div class="field"><label>Command</label><input id="ccron-cmd" placeholder="php -v" required /></div>
+            <div><button type="submit" class="primary">Add Cron</button></div>
+          </form>
+          <table><thead><tr><th>Name</th><th>Schedule</th><th>Status</th><th>Last Output</th><th>Actions</th></tr></thead><tbody id="ccron-tbody"></tbody></table>
+        </div>
+      </section>
+
       <section class="c-tab hidden" id="ctab-ftp">
         <div class="card">
           <h3>My FTP Accounts</h3>
@@ -1501,12 +1515,23 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
       </section>
     </main>
   </div>
+  <div class="modal-backdrop" id="cmodal-backdrop">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+        <h3 id="cmodal-title" style="margin:0;">Modal</h3>
+        <button class="sm" onclick="ccloseModal()">Close</button>
+      </div>
+      <div id="cmodal-body"></div>
+    </div>
+  </div>
   <div class="toast" id="ctoast"></div>
 
   <script>
     let CSTATE = null;
     function esc(v) { return String(v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;'); }
     function ctoast(msg) { const el = document.getElementById('ctoast'); el.textContent = msg; el.style.display = 'block'; clearTimeout(window.__ct); window.__ct = setTimeout(() => { el.style.display = 'none'; }, 3500); }
+    function copenModal(title, htmlContent) { document.getElementById('cmodal-title').textContent = title; document.getElementById('cmodal-body').innerHTML = htmlContent; document.getElementById('cmodal-backdrop').style.display = 'grid'; }
+    function ccloseModal() { document.getElementById('cmodal-backdrop').style.display = 'none'; }
     async function capi(url, opts = {}) { const res = await fetch(url, { headers: { 'content-type': 'application/json', ...(opts.headers || {}) }, ...opts }); const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Error'); return data; }
 
     document.querySelectorAll('#client-nav button').forEach((btn) => {
@@ -1543,6 +1568,9 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
       ).join('');
       document.getElementById('cdb-tbody').innerHTML = CSTATE.databases.map((d) =>
         '<tr><td>' + esc(d.name) + '</td><td>' + esc(d.engine) + '</td><td>' + esc(d.username || '-') + '</td><td>' + esc(d.port) + '</td><td class="row"><button class="sm" onclick="cDbConn(\\'' + esc(d.id) + '\\')">Conn</button> <button class="sm" onclick="cDbQuery(\\'' + esc(d.id) + '\\')">Query</button> <button class="sm" onclick="cDbRotate(\\'' + esc(d.id) + '\\')">Rotate</button> <button class="sm" onclick="cDbImport(\\'' + esc(d.id) + '\\')">Import</button> <button class="sm" onclick="cDbExport(\\'' + esc(d.id) + '\\')">Export</button> <button class="sm" onclick="cDbPma(\\'' + esc(d.id) + '\\')">phpMyAdmin</button> <button class="sm danger" onclick="cDelDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
+      ).join('');
+      document.getElementById('ccron-tbody').innerHTML = (CSTATE.cronJobs || []).map((c) =>
+        '<tr><td><strong>' + esc(c.name) + '</strong><div class="muted"><code>' + esc(c.command) + '</code></div></td><td><code>' + esc(c.schedule) + '</code></td><td>' + (c.enabled ? '<span class="pill ok">enabled</span>' : '<span class="pill warn">disabled</span>') + '</td><td>' + esc(c.lastOutput || 'Never run') + '</td><td class="row"><button class="sm success" onclick="cRunCron(\\'' + esc(c.id) + '\\')">Run</button><button class="sm" onclick="cEditCron(\\'' + esc(c.id) + '\\')">Edit</button><button class="sm" onclick="cToggleCron(\\'' + esc(c.id) + '\\', ' + (c.enabled ? 'false' : 'true') + ')">' + (c.enabled ? 'Disable' : 'Enable') + '</button><button class="sm danger" onclick="cDelCron(\\'' + esc(c.id) + '\\')">Del</button></td></tr>'
       ).join('');
       document.getElementById('cftp-tbody').innerHTML = CSTATE.ftpAccounts.map((f) =>
         '<tr><td>' + esc(f.username) + '</td><td>' + esc(f.homeDir) + '</td><td><button class="sm danger" onclick="cDelFtp(\\'' + esc(f.id) + '\\')">Del</button></td></tr>'
@@ -1594,8 +1622,36 @@ export function renderClientDashboardPage(username: string, state: CloudState): 
     async function cDbImport(id) { const sql = prompt('Paste SQL to import:'); if (!sql) return; try { const b64 = btoa(unescape(encodeURIComponent(sql))); await capi('/api/hosting/databases/' + encodeURIComponent(id) + '/import', { method: 'POST', body: JSON.stringify({ sqlBase64: b64 }) }); ctoast('SQL imported'); } catch (e) { ctoast(e.message); } }
     async function cDbExport(id) { try { const r = await capi('/api/hosting/databases/' + encodeURIComponent(id) + '/export'); if (r.sqlBase64) { const blob = new Blob([decodeURIComponent(escape(atob(r.sqlBase64)))], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = r.filename || 'db.sql'; a.click(); } else { ctoast('Export unavailable'); } } catch (e) { ctoast(e.message); } }
     async function cDbPma(id) { try { const r = await capi('/api/hosting/databases/' + encodeURIComponent(id) + '/phpmyadmin'); window.open(r.url, '_blank'); } catch (e) { ctoast(e.message); } }
+    function cDbConn(id) { const db = (CSTATE.databases || []).find((d) => d.id === id); if (!db) return; copenModal('Database Connection', '<pre>' + esc(JSON.stringify({ host: db.host, port: db.port, database: db.name, username: db.username, engine: db.engine }, null, 2)) + '</pre>'); }
+    async function cDbQuery(id) { const sql = prompt('SQL to execute:'); if (!sql) return; try { const r = await capi('/api/hosting/databases/' + encodeURIComponent(id) + '/query', { method: 'POST', body: JSON.stringify({ sql: sql }) }); copenModal('Query Result', '<pre>' + esc(r.output || r.stderr || 'OK') + '</pre>'); } catch (e) { ctoast(e.message); } }
     document.getElementById('cform-ftp').addEventListener('submit', async (e) => { e.preventDefault(); try { await capi('/api/hosting/ftp', { method: 'POST', body: JSON.stringify({ username: document.getElementById('cftp-user').value, password: document.getElementById('cftp-pass').value }) }); await loadClientAll(); } catch (err) { ctoast(err.message); } });
     async function cDelFtp(id) { await capi('/api/hosting/ftp/' + encodeURIComponent(id), { method: 'DELETE' }); await loadClientAll(); }
+    document.getElementById('cform-cron').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await capi('/api/hosting/cron', { method: 'POST', body: JSON.stringify({ name: document.getElementById('ccron-name').value, schedule: document.getElementById('ccron-sched').value, command: document.getElementById('ccron-cmd').value }) });
+        ctoast('Cron created');
+        await loadClientAll();
+      } catch (err) { ctoast(err.message); }
+    });
+    async function cRunCron(id) { try { const r = await capi('/api/hosting/cron/' + encodeURIComponent(id) + '/run', { method: 'POST' }); ctoast('Cron finished: ' + r.lastStatus); await loadClientAll(); } catch (e) { ctoast(e.message); } }
+    async function cEditCron(id) {
+      const job = (CSTATE.cronJobs || []).find((c) => c.id === id);
+      if (!job) return;
+      const name = prompt('Cron name:', job.name);
+      if (name === null) return;
+      const schedule = prompt('Schedule:', job.schedule);
+      if (schedule === null) return;
+      const command = prompt('Command:', job.command);
+      if (command === null) return;
+      try { await capi('/api/hosting/cron/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ name: name.trim(), schedule: schedule.trim(), command: command.trim() }) }); ctoast('Cron updated', 'ok'); await loadClientAll(); }
+      catch (e) { ctoast(e.message); }
+    }
+    async function cToggleCron(id, enabled) {
+      try { await capi('/api/hosting/cron/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ enabled: Boolean(enabled) }) }); ctoast(enabled ? 'Cron enabled' : 'Cron disabled'); await loadClientAll(); }
+      catch (e) { ctoast(e.message); }
+    }
+    async function cDelCron(id) { await capi('/api/hosting/cron/' + encodeURIComponent(id), { method: 'DELETE' }); await loadClientAll(); }
     document.getElementById('cform-order').addEventListener('submit', async (e) => { e.preventDefault(); try { await capi('/api/billing/orders', { method: 'POST', body: JSON.stringify({ planId: document.getElementById('cord-plan').value, domain: document.getElementById('cord-domain').value }) }); ctoast('Order created'); await loadClientAll(); } catch (err) { ctoast(err.message); } });
     async function cPay(id) { const r = await capi('/api/billing/invoices/' + encodeURIComponent(id) + '/pay', { method: 'POST', body: JSON.stringify({ paymentMethod: 'client-portal' }) }); ctoast(r.provisionedSite ? ('Provisioned ' + r.provisionedSite.domain) : 'Invoice paid'); await loadClientAll(); }
     document.getElementById('cform-tkt').addEventListener('submit', async (e) => { e.preventDefault(); await capi('/api/billing/tickets', { method: 'POST', body: JSON.stringify({ subject: document.getElementById('ctkt-sub').value, message: document.getElementById('ctkt-msg').value }) }); await loadClientAll(); });
