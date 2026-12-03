@@ -1179,13 +1179,48 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
         }
         document.getElementById('fm-tbody').innerHTML = (res.entries || []).map((ent) => {
           const next = CURRENT_DIR ? (CURRENT_DIR.replace(/\\/$/, '') + '/' + ent.name) : ent.name;
-          return '<tr><td><a href="#" onclick="loadFiles(\\'' + esc(next) + '\\');return false;">' + (ent.kind === 'dir' ? '[DIR] ' : '') + esc(ent.name) + '</a></td><td>' + esc(ent.kind) + '</td><td>' + esc(ent.size) + ' B</td><td><button class="sm danger" onclick="fmDelete(\\'' + esc(next) + '\\')">Del</button></td></tr>';
+          const actions = (ent.kind === 'file' ? '<button class="sm" onclick="fmEdit(\\'' + esc(next) + '\\')">Edit</button> <button class="sm" onclick="window.open(\\'/api/hosting/files/download?path=' + encodeURIComponent(next) + '\\', \\'_blank\\')">Download</button> ' : '') +
+            '<button class="sm" onclick="fmRename(\\'' + esc(next) + '\\')">Rename</button> ' +
+            '<button class="sm" onclick="fmCopy(\\'' + esc(next) + '\\')">Copy</button> ' +
+            '<button class="sm" onclick="fmChmod(\\'' + esc(next) + '\\')">Perm</button> ' +
+            '<button class="sm danger" onclick="fmDelete(\\'' + esc(next) + '\\')">Del</button>';
+          return '<tr><td><a href="#" onclick="loadFiles(\\'' + esc(next) + '\\');return false;">' + (ent.kind === 'dir' ? '[DIR] ' : '') + esc(ent.name) + '</a></td><td>' + esc(ent.kind) + '</td><td>' + esc(ent.size) + ' B</td><td>' + actions + '</td></tr>';
         }).join('');
       } catch (err) { toast(err.message); }
     }
     function fmUp() { const parts = CURRENT_DIR.split('/').filter(Boolean); parts.pop(); loadFiles(parts.join('/')); }
     async function fmMkdir() { const n = document.getElementById('fm-new-name').value.trim(); if (!n) return; await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: CURRENT_DIR ? (CURRENT_DIR + '/' + n) : n, mkdir: true }) }); loadFiles(CURRENT_DIR); }
     async function fmNewFile() { const n = document.getElementById('fm-new-name').value.trim(); if (!n) return; await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: CURRENT_DIR ? (CURRENT_DIR + '/' + n) : n, content: '' }) }); loadFiles(CURRENT_DIR); }
+    async function fmEdit(path) {
+      try {
+        const res = await api('/api/hosting/files?path=' + encodeURIComponent(path));
+        if (res.kind !== 'file') { await loadFiles(path); return; }
+        if (res.binary) { toast('Binary file — download it instead of editing', 'warn'); return; }
+        if (res.editable === false) { toast('File is too large for the inline editor', 'warn'); return; }
+        EDITING_FILE = res.path;
+        document.getElementById('fm-editing-path').textContent = '/' + res.path;
+        document.getElementById('fm-editor').value = res.content || '';
+        document.getElementById('fm-editor-box').classList.remove('hidden');
+      } catch (err) { toast(err.message, 'danger'); }
+    }
+    async function fmRename(rel) {
+      const to = prompt('New relative path:', rel);
+      if (!to || to === rel) return;
+      try { await api('/api/hosting/files/rename', { method: 'POST', body: JSON.stringify({ from: rel, to: to.trim() }) }); toast('Renamed', 'ok'); await loadFiles(CURRENT_DIR); }
+      catch (err) { toast(err.message, 'danger'); }
+    }
+    async function fmCopy(rel) {
+      const to = prompt('Destination relative path:', rel + '.copy');
+      if (!to) return;
+      try { await api('/api/hosting/files/copy', { method: 'POST', body: JSON.stringify({ from: rel, to: to.trim() }) }); toast('Copied', 'ok'); await loadFiles(CURRENT_DIR); }
+      catch (err) { toast(err.message, 'danger'); }
+    }
+    async function fmChmod(rel) {
+      const mode = prompt('Octal mode (example 644 or 755):', '644');
+      if (!mode) return;
+      try { await api('/api/hosting/files/chmod', { method: 'POST', body: JSON.stringify({ path: rel, mode: mode.trim() }) }); toast('Permissions updated', 'ok'); await loadFiles(CURRENT_DIR); }
+      catch (err) { toast(err.message, 'danger'); }
+    }
     async function fmSaveFile() { if (!EDITING_FILE) return; await api('/api/hosting/files/write', { method: 'POST', body: JSON.stringify({ path: EDITING_FILE, content: document.getElementById('fm-editor').value }) }); toast('Saved ' + EDITING_FILE); }
     async function fmDelete(rel) { await api('/api/hosting/files?path=' + encodeURIComponent(rel), { method: 'DELETE' }); loadFiles(CURRENT_DIR); }
     async function fmInfo() { try { const r = await api('/api/hosting/files/info?path=' + encodeURIComponent(CURRENT_DIR)); toast('Info: ' + r.kind + ' · ' + r.sizeMb + ' MB · ' + r.fileCount + ' files / ' + r.dirCount + ' dirs · mode ' + r.mode); } catch (e) { toast(e.message); } }
