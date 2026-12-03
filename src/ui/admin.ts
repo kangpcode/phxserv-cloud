@@ -33,7 +33,8 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
           <button data-tab="sites"><span class="nav-left"><span>Websites, App &amp; SSL</span></span><span class="pill info" id="nav-sites-count">0</span></button>
           <button data-tab="dns"><span class="nav-left"><span>DNS Zones &amp; Email</span></span><span class="pill" id="nav-dns-count">0</span></button>
           <button data-tab="services"><span class="nav-left"><span>Runtimes, Logs &amp; Config</span></span><span class="pill info" id="nav-svc-count">0</span></button>
-          <button data-tab="databases"><span class="nav-left"><span>Databases &amp; FTP</span></span><span class="pill" id="nav-db-count">0</span></button>
+          <button data-tab="databases"><span class="nav-left"><span>Databases</span></span><span class="pill" id="nav-db-count">0</span></button>
+          <button data-tab="ftp"><span class="nav-left"><span>FTP Accounts</span></span><span class="pill" id="nav-ftp-count">0</span></button>
           <button data-tab="files"><span class="nav-left"><span>Files &amp; Cron Runner</span></span></button>
           <button data-tab="docker"><span class="nav-left"><span>Docker &amp; Web Console</span></span></button>
           <button data-tab="security"><span class="nav-left"><span>Firewall &amp; Real Backups</span></span></button>
@@ -280,17 +281,21 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
             </form>
             <div class="table-wrap"><table><thead><tr><th>Name</th><th>Engine</th><th>User</th><th>Port</th><th>Actions</th></tr></thead><tbody id="db-tbody"></tbody></table></div>
           </div>
-          <div class="card">
-            <h3>FTP Accounts</h3>
-            <form id="form-add-ftp" class="form-grid" style="margin-bottom:14px;">
-              <div class="field"><label>Username</label><input id="ftp-user" placeholder="deploy_ftp" required /></div>
-              <div class="field"><label>Password</label><input id="ftp-pass" type="password" value="ftp12345" required /></div>
-              <div class="field"><label>Quota (MB)</label><input id="ftp-quota" type="number" value="2048" /></div>
-              <div class="field ${isBusiness ? '' : 'hidden'}"><label>Tenant</label><select id="ftp-tenant"></select></div>
-              <div><button type="submit" class="primary" style="width:100%;">Create FTP</button></div>
-            </form>
-            <div class="table-wrap"><table><thead><tr><th>Username</th><th>Home</th><th>Quota</th><th>Status</th><th></th></tr></thead><tbody id="ftp-tbody"></tbody></table></div>
-          </div>
+        </div>
+      </section>
+
+      <!-- TAB: FTP -->
+      <section class="tab-panel hidden" id="tab-ftp">
+        <div class="card">
+          <h3>FTP Accounts</h3>
+          <form id="form-add-ftp" class="form-grid" style="margin-bottom:14px;">
+            <div class="field"><label>Username</label><input id="ftp-user" placeholder="deploy_ftp" required /></div>
+            <div class="field"><label>Password</label><input id="ftp-pass" type="password" value="ftp12345" required /></div>
+            <div class="field"><label>Quota (MB)</label><input id="ftp-quota" type="number" value="2048" /></div>
+            <div class="field ${isBusiness ? '' : 'hidden'}"><label>Tenant</label><select id="ftp-tenant"></select></div>
+            <div><button type="submit" class="primary" style="width:100%;">Create FTP</button></div>
+          </form>
+          <div class="table-wrap"><table><thead><tr><th>Username</th><th>Home</th><th>Quota</th><th>Status</th><th></th></tr></thead><tbody id="ftp-tbody"></tbody></table></div>
         </div>
       </section>
 
