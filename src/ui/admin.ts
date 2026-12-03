@@ -1081,7 +1081,7 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
       ).join('');
 
       document.getElementById('db-tbody').innerHTML = s.databases.map((d) =>
-        '<tr><td><strong>' + esc(d.name) + '</strong></td><td>' + esc(d.engine) + '</td><td>' + esc(d.username) + '</td><td>' + esc(d.port) + '</td><td class="row"><button class="sm" onclick="viewDbConn(\\'' + esc(d.id) + '\\')">Conn</button><button class="sm" onclick="dbRotate(\\'' + esc(d.id) + '\\')">Rotate</button><button class="sm" onclick="dbImport(\\'' + esc(d.id) + '\\')">Import</button><button class="sm" onclick="dbExport(\\'' + esc(d.id) + '\\')">Export</button><button class="sm" onclick="dbPma(\\'' + esc(d.id) + '\\')">phpMyAdmin</button><button class="sm danger" onclick="deleteDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
+        '<tr><td><strong>' + esc(d.name) + '</strong></td><td>' + esc(d.engine) + '</td><td>' + esc(d.username) + '</td><td>' + esc(d.port) + '</td><td class="row"><button class="sm" onclick="viewDbConn(\\'' + esc(d.id) + '\\')">Conn</button><button class="sm" onclick="dbQuery(\\'' + esc(d.id) + '\\')">Query</button><button class="sm" onclick="dbRotate(\\'' + esc(d.id) + '\\')">Rotate</button><button class="sm" onclick="dbImport(\\'' + esc(d.id) + '\\')">Import</button><button class="sm" onclick="dbExport(\\'' + esc(d.id) + '\\')">Export</button><button class="sm" onclick="dbPma(\\'' + esc(d.id) + '\\')">phpMyAdmin</button><button class="sm danger" onclick="deleteDb(\\'' + esc(d.id) + '\\')">Del</button></td></tr>'
       ).join('');
       document.getElementById('ftp-tbody').innerHTML = s.ftpAccounts.map((f) =>
         '<tr><td><strong>' + esc(f.username) + '</strong></td><td>' + esc(f.homeDir) + '</td><td>' + esc(f.quotaMb) + ' MB</td><td><span class="pill ok">' + esc(f.status) + '</span></td><td><button class="sm danger" onclick="deleteFtp(\\'' + esc(f.id) + '\\')">Del</button></td></tr>'
@@ -1769,6 +1769,24 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     });
     async function runCron(id) { const r = await api('/api/hosting/cron/' + encodeURIComponent(id) + '/run', { method: 'POST' }); toast('Cron finished: ' + r.lastStatus, 'ok'); await loadAll(); }
     async function deleteCron(id) { await api('/api/hosting/cron/' + encodeURIComponent(id), { method: 'DELETE' }); await loadAll(); }
+    async function editCron(id) {
+      const job = (STATE.cronJobs || []).find((c) => c.id === id);
+      if (!job) return;
+      const name = prompt('Cron name:', job.name);
+      if (name === null) return;
+      const schedule = prompt('Schedule:', job.schedule);
+      if (schedule === null) return;
+      const command = prompt('Command:', job.command);
+      if (command === null) return;
+      await api('/api/hosting/cron/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ name: name.trim(), schedule: schedule.trim(), command: command.trim() }) });
+      toast('Cron updated', 'ok');
+      await loadAll();
+    }
+    async function toggleCron(id, enabled) {
+      await api('/api/hosting/cron/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ enabled: Boolean(enabled) }) });
+      toast(enabled ? 'Cron enabled' : 'Cron disabled', 'ok');
+      await loadAll();
+    }
     function viewDbConn(id) {
       const db = (STATE.databases || []).find((d) => d.id === id);
       if (!db) return;
@@ -1779,6 +1797,14 @@ export function renderAdminDashboardPage(username: string, state: CloudState): s
     async function dbImport(id) { const sql = prompt('Paste SQL to import:'); if (!sql) return; try { const b64 = btoa(unescape(encodeURIComponent(sql))); await api('/api/hosting/databases/' + encodeURIComponent(id) + '/import', { method: 'POST', body: JSON.stringify({ sqlBase64: b64 }) }); toast('SQL imported', 'ok'); await loadAll(); } catch (e) { toast(e.message, 'danger'); } }
     async function dbExport(id) { try { const r = await api('/api/hosting/databases/' + encodeURIComponent(id) + '/export'); if (r.sqlBase64) { const blob = new Blob([decodeURIComponent(escape(atob(r.sqlBase64)))], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = r.filename || 'db.sql'; a.click(); } else { toast('Export unavailable', 'warn'); } } catch (e) { toast(e.message, 'danger'); } }
     async function dbPma(id) { try { const r = await api('/api/hosting/databases/' + encodeURIComponent(id) + '/phpmyadmin'); window.open(r.url, '_blank'); } catch (e) { toast(e.message, 'danger'); } }
+    async function dbQuery(id) {
+      const sql = prompt('SQL to execute:');
+      if (!sql) return;
+      try {
+        const r = await api('/api/hosting/databases/' + encodeURIComponent(id) + '/query', { method: 'POST', body: JSON.stringify({ sql: sql }) });
+        openModal('Query Result', '<pre>' + esc(r.output || r.stderr || 'OK') + '</pre>');
+      } catch (e) { toast(e.message, 'danger'); }
+    }
 
     document.getElementById('form-add-fw').addEventListener('submit', async (e) => {
       e.preventDefault();
